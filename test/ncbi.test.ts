@@ -48,6 +48,32 @@ const geneSummary = {
   },
 };
 
+// Real Gene IDs returned by exploratory NCBI ESearch for the supplied
+// organism/symbol pairs (December 2026). “2” means two separate Gene records.
+const requestedGenes = [
+  { organism: 'Acanthochromis polyacanthus', gene: 'YjmC', ids: ['110950271'] },
+  { organism: 'Acanthopagrus latus', gene: 'YjmC', ids: ['119025144'] },
+  { organism: 'Acipenser ruthenus', gene: 'YjmC', ids: ['117434722', '117432450'] },
+  { organism: 'Alosa alosa', gene: 'YjmC', ids: ['125303347'] },
+  { organism: 'Alosa pseudoharengus', gene: 'YjmC', ids: ['143139707'] },
+  { organism: 'Alosa sapidissima', gene: 'YjmC', ids: ['121723434'] },
+  { organism: 'Amia ocellicauda', gene: 'YjmC', ids: ['136747830'] },
+  { organism: 'Ammodytes marinus', gene: 'YjmC', ids: ['307251206', '307251205'] },
+  { organism: 'Amphiprion ocellaris', gene: 'YjmC', ids: ['111581652', '111582799'] },
+  { organism: 'Anabas testudineus', gene: 'YjmC', ids: ['113166099'] },
+  { organism: 'Anarhichas minor', gene: 'YjmC', ids: ['142947702'] },
+  { organism: 'Anarrhichthys ocellatus', gene: 'YjmC', ids: ['116395171'] },
+  { organism: 'Anguilla anguilla', gene: 'YjmC', ids: ['118214802'] },
+  { organism: 'Anguilla rostrata', gene: 'YjmC', ids: ['135241566'] },
+  { organism: 'Anoplopoma fimbria', gene: 'YjmC', ids: ['129108360'] },
+  { organism: 'Antennarius striatus', gene: 'YjmC', ids: ['137593429'] },
+  { organism: 'Archocentrus centrarchus', gene: 'YjmC', ids: ['115781878'] },
+  { organism: 'Argentina silus', gene: 'YjmC', ids: ['310802795'] },
+  { organism: 'Methanobacterium alkalithermotolerans', gene: 'ComC', ids: ['64820134'] },
+  { organism: 'Methanobacterium aridiramus', gene: 'ComC', ids: ['82295388'] },
+  { organism: 'Methanobacterium congolense', gene: 'ComC', ids: ['30412873'] },
+];
+
 const codingRecord = `<?xml version="1.0"?><GBSet><GBSeq>
   <GBSeq_locus>NM_TEST</GBSeq_locus><GBSeq_length>12</GBSeq_length>
   <GBSeq_moltype>mRNA</GBSeq_moltype><GBSeq_definition>Homo sapiens example transcript, mRNA</GBSeq_definition>

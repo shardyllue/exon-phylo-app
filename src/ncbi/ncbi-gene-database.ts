@@ -100,7 +100,9 @@ export class NcbiGeneDatabase extends GeneDatabase {
     const offset = input.offset ?? 0;
 
     try {
-      const query = `("${escapeTerm(input.organism)}"[Organism]) AND ("${escapeTerm(input.gene)}"[Gene Name])`;
+      // Gene Name is too narrow for NCBI records whose symbol is LOC* but whose
+      // description/designation contains the requested family name (e.g. YjmC).
+      const query = `("${escapeTerm(input.organism)}"[Organism]) AND ("${escapeTerm(input.gene)}"[All Fields])`;
       const payload = await this.getJson('esearch.fcgi', {
         db: 'gene',
         term: query,
@@ -113,25 +115,35 @@ export class NcbiGeneDatabase extends GeneDatabase {
       const count = parsed.data.esearchresult.count;
       const ids = parsed.data.esearchresult.idlist;
       let hits: GeneSearchHit[] = ids.map((id) => ({ id }));
+      let retiredCount = 0;
 
       if (ids.length > 0) {
         const summary = await this.fetchGeneSummaries(ids);
-        hits = ids.map((id) => {
+        hits = ids.flatMap((id) => {
           const record = summary.get(id);
-          return {
+          // ESearch can include replaced Gene IDs. Do not report stale
+          // duplicates when ESummary identifies the replacement.
+          if (record?.status === '1' || record?.status === '2') {
+            retiredCount += 1;
+            return [];
+          }
+          return [{
             id,
             ...(record?.name ? { symbol: record.name } : {}),
             ...(record?.description ? { description: record.description } : {}),
             ...(record?.organism?.scientificname
               ? { organism: record.organism.scientificname }
               : {}),
-          };
+          }];
         });
       }
 
       return success(hits, {
         provider: 'ncbi',
         requestId,
+        ...(retiredCount > 0
+          ? { warnings: [`Excluded ${retiredCount} replaced or discontinued Gene record(s).`] }
+          : {}),
         pagination: {
           offset,
           limit,

@@ -53,6 +53,8 @@ export const linkSchema = z.object({
 
 export const geneSummaryRecordSchema = z.object({
   uid: optionalString,
+  status: optionalString,
+  currentid: optionalString,
   name: optionalString,
   description: optionalString,
   summary: optionalString,
