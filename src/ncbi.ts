@@ -1,4 +1,9 @@
 import axios, { type AxiosInstance } from 'axios';
+import { z } from 'zod';
+import {
+  defaultNcbiRateLimiter,
+  RequestRateLimiter,
+} from './ncbi/rate-limiter.js';
 
 export const NCBI_EINFO_ENDPOINT =
   'https://eutils.ncbi.nlm.nih.gov/entrez/eutils/einfo.fcgi';
@@ -8,6 +13,8 @@ export interface NcbiConnectivityOptions {
   database?: string;
   timeoutMs?: number;
   client?: AxiosInstance;
+  /** Optional shared/injected limiter. Defaults to 3 smoothly spaced requests/sec. */
+  limiter?: RequestRateLimiter;
 }
 
 export interface NcbiConnectivityResult {
@@ -19,11 +26,9 @@ export interface NcbiConnectivityResult {
   error?: string;
 }
 
-interface EInfoResponse {
-  einforesult?: {
-    dbs?: string[];
-  };
-}
+const eInfoSchema = z.object({
+  einforesult: z.object({ dbs: z.array(z.string()).optional() }),
+});
 
 /** Checks connectivity to NCBI E-utilities using the EInfo endpoint. */
 export async function checkNcbiConnectivity(
@@ -34,11 +39,22 @@ export async function checkNcbiConnectivity(
   const client = options.client ?? axios;
 
   try {
-    const response = await client.get<EInfoResponse>(endpoint, {
+    await (options.limiter ?? defaultNcbiRateLimiter).acquire();
+    const response = await client.get<unknown>(endpoint, {
       params: { db: database, retmode: 'json' },
       timeout: options.timeoutMs ?? 10_000,
     });
-    const databases = response.data.einforesult?.dbs;
+    const parsed = eInfoSchema.safeParse(response.data);
+    if (!parsed.success) {
+      return {
+        status: 'unavailable',
+        endpoint,
+        database,
+        checkedAt: new Date().toISOString(),
+        error: 'NCBI EInfo returned an invalid response payload.',
+      };
+    }
+    const databases = parsed.data.einforesult.dbs;
 
     return {
       status: 'connected',
@@ -50,10 +66,11 @@ export async function checkNcbiConnectivity(
   } catch (error: unknown) {
     const message =
       axios.isAxiosError(error) && error.response
-        ? `NCBI returned HTTP ${error.response.status}: ${error.message}`
-        : error instanceof Error
-          ? error.message
-          : 'Unknown request error';
+        ? `NCBI returned HTTP ${error.response.status}.`
+        : axios.isAxiosError(error) &&
+            (error.code === 'ECONNABORTED' || error.code === 'ETIMEDOUT')
+          ? `NCBI request timed out after ${options.timeoutMs ?? 10_000} ms.`
+          : 'NCBI request failed due to a network error.';
 
     return {
       status: 'unavailable',

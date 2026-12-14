@@ -1,16 +1,95 @@
 # Exon Phylo API library
 
-A small TypeScript library built around Axios, with a typed NCBI E-utilities
-connectivity check. Import `checkNcbiConnectivity` from `@exon-phylo/api` after
-building the package.
+Provider-neutral TypeScript gene database ports with an NCBI E-utilities adapter.
+All adapter operations return `ApiResult<T>`: successful values carry provider,
+request ID, optional warnings and pagination; failures carry a stable error code
+and safe diagnostic message. HTTP response objects and upstream payloads are not
+exposed.
+
+## Usage
+
+```ts
+import { NcbiExon } from '@exon-phylo/api';
+
+const exon = new NcbiExon({
+  // Optional. Public E-utilities requests do not require an API key.
+  email: 'researcher@example.org',
+  // Optional; default is 3 requests per second.
+  requestsPerSecond: 3,
+});
+
+const matches = await exon.searchGenes({
+  organism: 'Homo sapiens',
+  gene: 'TP53',
+  limit: 10,
+});
+if (matches.ok) {
+  const geneId = matches.data[0]?.id;
+  if (geneId) {
+    const info = await exon.getGeneInfo(geneId);
+    const genomicFasta = await exon.getGeneFasta(geneId);
+    const transcripts = await exon.getGeneTranscripts(geneId);
+    // transcripts.data contains a record per linked RefSeq RNA UID. Coding
+    // records expose mRNA and CDS; non-coding/missing-CDS records omit `cds`.
+  }
+}
+```
+
+`SequenceRecord` provides parsed sequence, molecule type, length, accession,
+metadata title, and ready-to-use FASTA text. Transcript records include their
+full sequence in `sequence`; `mrna` is also set for records whose GenBank
+`GBSeq_moltype` is mRNA. CDS sequence is extracted from the GenBank `CDS`
+feature coordinates in the mature transcript record. A transcript without a
+CDS keeps its sequence and omits `cds`; retrieval failures for only some
+transcripts are returned as successful partial data with warnings.
+
+`Exon` delegates only to the `GeneDatabase` and optional `SequenceAligner`
+ports. `NcbiExon` wires in the NCBI database; alignment is intentionally an
+abstraction only and no alignment algorithm is included.
+
+## NCBI E-utilities behavior
+
+The adapter follows the [NCBI E-utilities documentation](https://www.ncbi.nlm.nih.gov/books/NBK25500/)
+and uses the official E-utilities base URL
+`https://eutils.ncbi.nlm.nih.gov/entrez/eutils`:
+
+| Operation          | Requests and relevant parameters                                                                                                                                                 | Response handling                                                                                                                                                                                                                                                                                                                                                                               |
+| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Gene search        | `esearch.fcgi?db=gene&term=("organism"[Organism]) AND ("gene"[Gene Name])&retmode=json&retmax=...&retstart=...`                                                                  | Validates `esearchresult.count`, `retstart`, `retmax`, and `idlist`, then uses ESummary for stable IDs and optional labels.                                                                                                                                                                                                                                                                     |
+| Gene information   | `esummary.fcgi?db=gene&id=...&retmode=json`                                                                                                                                      | Maps the `result.uids` and per-UID records; `genomicinfo` coordinates, names, aliases and organism fields remain optional. Gene ESummary genomic endpoints are zero-based; each endpoint is incremented to expose one-based inclusive `GeneLocation` coordinates and EFetch `seq_start`/`seq_stop` coordinates. Reverse-strand endpoints are normalized low-to-high with `strand=2` for EFetch. |
+| Gene genomic FASTA | ESummary for `genomicinfo`, then `efetch.fcgi?db=nuccore&id=<chraccver>&seq_start=...&seq_stop=...&strand=1                                                                      | 2&rettype=fasta&retmode=text`                                                                                                                                                                                                                                                                                                                                                                   | Parses and validates the FASTA header and sequence. The first ESummary genomic assembly location is used; multiple locations produce a warning. |
+| RefSeq transcripts | `elink.fcgi?dbfrom=gene&db=nuccore&id=...&linkname=gene_nuccore_refseqrna&retmode=json`, followed by one `efetch.fcgi?db=nuccore&id=<uid>&rettype=gb&retmode=xml` per linked UID | Validates the link IDs and GenBank XML record, reads accession/title/molecule type/sequence, extracts CDS from the `CDS` feature, preserves noncoding transcripts, and warns on absent CDS or partial retrieval.                                                                                                                                                                                |
+
+The XML adapter is based on NCBI GBSeq records where `GBSeq_sequence` is the
+complete record sequence and `GBFeature_key=CDS` has a `GBFeature_location`
+(observed as a one-based range such as `143..1324` for TP53 transcript
+NM_000546.6). Simple and joined CDS ranges, including complement locations,
+are extracted from the mature transcript sequence. The ELink
+`gene_nuccore_refseqrna` relation can return many
+distinct RefSeq RNA UIDs; every linked UID is retrieved, not only the first.
+Some linked RNA records are noncoding and have no CDS feature. E-utilities may
+return HTTP 429 (confirmed during exploratory requests); failures include a
+safe status and `Retry-After` duration when supplied. Automatic retries are
+not enabled.
+
+The default limiter smoothly spaces every NCBI request (including concurrent
+workflows) at 3 requests/second. Configure with `requestsPerSecond`. Optional
+settings are `baseUrl`, `timeoutMs`, `tool`, `email`, `apiKey`, and search
+limits; inject an Axios `client` for tests or custom transport. The default
+limiter is shared across default-configured adapter instances; inject the same
+`rateLimiter` instance to coordinate custom-configured instances. Basic public
+access needs no key. Never put real credentials in source control.
+
+## Development
 
 ```sh
 yarn
+yarn test
+yarn typecheck
+yarn lint
+yarn format:check
 yarn build
-yarn playground
 ```
 
-The manual playground lives at `test/playground.ts`; run it with `make playground`
-from this directory. It makes a live request to NCBI, so a network-restricted
-environment may prevent it from completing successfully. Run `yarn lint`,
-`yarn format:check`, and `yarn typecheck` for project checks.
+`yarn playground` runs the manual connectivity example and makes a live NCBI
+request. Automated tests mock Axios and do not rely on network availability.
