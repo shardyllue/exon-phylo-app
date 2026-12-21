@@ -421,7 +421,7 @@ export class NcbiGeneDatabase extends GeneDatabase {
   /**
    * Returns genomic CDS annotations in BED12 and readable exon lines. CDS and
    * mRNA features are paired by accession or variant; readable coordinates are
-   * intersections in the GenBank region fetched for the gene.
+   * mapped through the spliced mRNA exon intervals.
    */
   async getGeneCdsBed(
     geneId: string,
@@ -666,13 +666,37 @@ export class NcbiGeneDatabase extends GeneDatabase {
         const transcriptNumber = key ? transcriptNumbers.get(key) : undefined;
         if (!transcriptNumber) return [];
         const label = `${taxonomicLabel}_${toLabelPart(geneName)}${transcriptNumber}`;
-        const coordinates = item.cdsIntervals.flatMap((cdsInterval) =>
-          item.mrnaIntervals.flatMap((mrnaInterval) => {
-            const start = Math.max(cdsInterval.start, mrnaInterval.start);
-            const end = Math.min(cdsInterval.end, mrnaInterval.end);
-            return start <= end ? [{ start, end }] : [];
-          }),
-        );
+        const exons = item.mrnaIntervals
+          .map((interval) => ({
+            start: Math.min(interval.start, interval.end),
+            end: Math.max(interval.start, interval.end),
+          }))
+          .sort((left, right) =>
+            location.strand === 'reverse'
+              ? right.start - left.start
+              : left.start - right.start,
+          );
+        let transcriptOffset = 0;
+        const coordinates = exons.flatMap((exon) => {
+          const exonOffset = transcriptOffset;
+          transcriptOffset += exon.end - exon.start + 1;
+          return item.cdsIntervals.flatMap((cdsInterval) => {
+            const start = Math.max(exon.start, cdsInterval.start);
+            const end = Math.min(exon.end, cdsInterval.end);
+            if (start > end) return [];
+            return [
+              location.strand === 'reverse'
+                ? {
+                    start: exonOffset + exon.end - end + 1,
+                    end: exonOffset + exon.end - start + 1,
+                  }
+                : {
+                    start: exonOffset + start - exon.start + 1,
+                    end: exonOffset + end - exon.start + 1,
+                  },
+            ];
+          });
+        });
         coordinates.sort((left, right) => left.start - right.start);
         return coordinates.map(
           ({ start, end }) => `${label}\t${start}\t${end}\tCDS`,

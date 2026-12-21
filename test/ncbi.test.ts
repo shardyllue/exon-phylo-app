@@ -392,10 +392,10 @@ describe('NcbiGeneDatabase', () => {
         ],
         bed: expect.stringContaining('XM_TEST.1\tCDS\texample isoform X1'),
         lines: [
+          'Actinopteri_Ophidiiformes_Genypterus_blacodes_YjmC1\t1\t10\tCDS',
           'Actinopteri_Ophidiiformes_Genypterus_blacodes_YjmC1\t11\t20\tCDS',
-          'Actinopteri_Ophidiiformes_Genypterus_blacodes_YjmC1\t41\t50\tCDS',
         ],
-        text: 'Actinopteri_Ophidiiformes_Genypterus_blacodes_YjmC1\t11\t20\tCDS\nActinopteri_Ophidiiformes_Genypterus_blacodes_YjmC1\t41\t50\tCDS',
+        text: 'Actinopteri_Ophidiiformes_Genypterus_blacodes_YjmC1\t1\t10\tCDS\nActinopteri_Ophidiiformes_Genypterus_blacodes_YjmC1\t11\t20\tCDS',
       },
     });
   });
