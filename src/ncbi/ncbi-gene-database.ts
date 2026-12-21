@@ -645,20 +645,22 @@ export class NcbiGeneDatabase extends GeneDatabase {
           },
         ];
       });
-      const variantOrder = (variant?: string) =>
-        Number(variant?.match(/\d+/)?.[0] ?? Number.MAX_SAFE_INTEGER);
-      matchedCds.sort(
-        (left, right) =>
-          variantOrder(left.variant) - variantOrder(right.variant) ||
+      matchedCds.sort((left, right) => {
+        const variantRank = (variant?: string) =>
+          Number(variant?.match(/\d+/)?.[0] ?? Number.MAX_SAFE_INTEGER);
+        return (
+          variantRank(left.variant) - variantRank(right.variant) ||
           (left.transcriptAccession ?? '').localeCompare(
             right.transcriptAccession ?? '',
-          ),
-      );
+          )
+        );
+      });
       const transcriptNumbers = new Map<string, number>();
-      for (const item of matchedCds) {
+      for (let index = 0; index < matchedCds.length; index += 1) {
+        const item = matchedCds[index]!;
         const key = item.transcriptAccession ?? item.variant;
         if (key && !transcriptNumbers.has(key)) {
-          transcriptNumbers.set(key, transcriptNumbers.size + 1);
+          transcriptNumbers.set(key, index + 1);
         }
       }
       const lines = matchedCds.flatMap((item) => {
