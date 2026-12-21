@@ -33,6 +33,7 @@ interface FeatureInterval {
 interface GenomicFeature {
   key: string;
   product?: string;
+  transcriptAccession?: string;
   intervals: FeatureInterval[];
 }
 
@@ -47,7 +48,7 @@ export function parseBedSearchInput(text: string): BedSearchInput[] {
         ? parts.pop()
         : undefined;
       const gene = parts.pop();
-      if (parts.length < 2 || !gene || parts.length !== 2) {
+      if (parts.length < 2 || !gene) {
         throw new Error(
           `Строка ${index + 1}: ожидается «научное название гена [количество]».`,
         );
@@ -110,7 +111,15 @@ export async function searchBedLines(
       }),
     ),
   ];
-  const taxonomy = await fetchTaxonomy(taxIds);
+  let taxonomy: Map<string, { className?: string; order?: string }>;
+  try {
+    taxonomy = await fetchTaxonomy(taxIds);
+  } catch (error) {
+    taxonomy = new Map();
+    messages.push(
+      `# Таксономия: ${getErrorMessage(error)}; продолжу без класса и отряда.`,
+    );
+  }
   const linesByEntry = await Promise.allSettled(
     entries.map(async (entry) => {
       const summary = summaries.get(entry.geneId);
@@ -249,14 +258,25 @@ async function formatGeneCds(
   const messengerRnas = features.filter((feature) => feature.key === 'mRNA');
   const codingFeatures = features.filter((feature) => feature.key === 'CDS');
   const mrnaByVariant = new Map<string, GenomicFeature>();
+  const mrnaByAccession = new Map<string, GenomicFeature>();
   for (const mrna of messengerRnas) {
     const variant = getVariant(mrna.product);
     if (variant) mrnaByVariant.set(variant, mrna);
+    if (mrna.transcriptAccession) {
+      mrnaByAccession.set(mrna.transcriptAccession, mrna);
+    }
   }
 
-  const transcripts = codingFeatures.flatMap((cds) => {
+  const transcripts = codingFeatures.flatMap((cds, index) => {
     const variant = getVariant(cds.product);
-    const mrna = variant ? mrnaByVariant.get(variant) : undefined;
+    const mrna =
+      (cds.transcriptAccession
+        ? mrnaByAccession.get(cds.transcriptAccession)
+        : undefined) ??
+      (variant ? mrnaByVariant.get(variant) : undefined) ??
+      (codingFeatures.length === messengerRnas.length
+        ? messengerRnas[index]
+        : undefined);
     if (!mrna) return [];
     return [{ cds, mrna, variant }];
   });
@@ -266,8 +286,8 @@ async function formatGeneCds(
     return leftNumber - rightNumber;
   });
 
-  return transcripts.flatMap(({ cds, mrna, variant }, index) => {
-    const number = variant?.match(/\d+/)?.[0] ?? String(index + 1);
+  return transcripts.flatMap(({ cds, mrna }, index) => {
+    const number = String(index + 1);
     const transcriptLabel = `${label}${number}`;
     const exons = mrna.intervals
       .map((interval) => ({
@@ -310,14 +330,19 @@ function readFeature(featureElement: Element): GenomicFeature | undefined {
     ':scope > GBFeature_key',
   )?.textContent;
   if (key !== 'mRNA' && key !== 'CDS') return undefined;
-  const product =
-    Array.from(featureElement.querySelectorAll('GBFeature_quals > GBQualifier'))
+  const qualifiers = Array.from(
+    featureElement.querySelectorAll('GBFeature_quals > GBQualifier'),
+  );
+  const qualifierValue = (name: string) =>
+    qualifiers
       .find(
         (qualifier) =>
           qualifier.querySelector(':scope > GBQualifier_name')?.textContent ===
-          'product',
+          name,
       )
       ?.querySelector(':scope > GBQualifier_value')?.textContent ?? undefined;
+  const product = qualifierValue('product');
+  const transcriptAccession = qualifierValue('transcript_id');
   const intervals = Array.from(
     featureElement.querySelectorAll('GBFeature_intervals > GBInterval'),
   )
@@ -333,7 +358,7 @@ function readFeature(featureElement: Element): GenomicFeature | undefined {
       (interval) =>
         Number.isFinite(interval.start) && Number.isFinite(interval.end),
     );
-  return { key, product, intervals };
+  return { key, product, transcriptAccession, intervals };
 }
 
 async function eutilsJson(
