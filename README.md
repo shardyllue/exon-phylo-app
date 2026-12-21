@@ -56,8 +56,8 @@ if (cdsBed.ok) {
 ```
 
 The readable `text` / `lines` output pairs genomic CDS and mRNA features by
-transcript accession or variant, intersects their genomic intervals, and maps
-the CDS intersections to one-based coordinates in the spliced mRNA. It writes
+transcript accession or variant, intersects their genomic intervals, and keeps
+the coordinates relative to the fetched GenBank region. It writes
 one line per CDS exon as
 `Class_Order_Scientific_name_GeneNameTranscriptNumber<TAB>start<TAB>end<TAB>CDS`.
 Pass the gene label (for example, `YjmC`) as the optional second argument to
