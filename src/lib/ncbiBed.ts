@@ -256,7 +256,22 @@ async function formatGeneCds(
     .map(readFeature)
     .filter((feature): feature is GenomicFeature => feature !== undefined);
   const messengerRnas = features.filter((feature) => feature.key === 'mRNA');
-  const codingFeatures = features.filter((feature) => feature.key === 'CDS');
+  const codingFeatures = Array.from(
+    new Map(
+      features
+        .filter((feature) => feature.key === 'CDS')
+        .map((feature) => [
+          [
+            feature.transcriptAccession,
+            feature.product,
+            feature.intervals
+              .map(({ start, end }) => `${start}-${end}`)
+              .join(','),
+          ].join('|'),
+          feature,
+        ]),
+    ).values(),
+  );
   const mrnaByVariant = new Map<string, GenomicFeature>();
   const mrnaByAccession = new Map<string, GenomicFeature>();
   for (const mrna of messengerRnas) {
@@ -346,14 +361,15 @@ function readFeature(featureElement: Element): GenomicFeature | undefined {
   const intervals = Array.from(
     featureElement.querySelectorAll('GBFeature_intervals > GBInterval'),
   )
-    .map((interval) => ({
-      start: Number(
+    .map((interval) => {
+      const from = Number(
         interval.querySelector(':scope > GBInterval_from')?.textContent,
-      ),
-      end: Number(
+      );
+      const to = Number(
         interval.querySelector(':scope > GBInterval_to')?.textContent,
-      ),
-    }))
+      );
+      return { start: Math.min(from, to), end: Math.max(from, to) };
+    })
     .filter(
       (interval) =>
         Number.isFinite(interval.start) && Number.isFinite(interval.end),
