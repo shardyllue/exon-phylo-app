@@ -400,6 +400,80 @@ describe('NcbiGeneDatabase', () => {
     });
   });
 
+  it('normalizes reverse-strand intervals and does not duplicate repeated CDS annotations', async () => {
+    const reverseSummary = structuredClone(geneSummary);
+    reverseSummary.result['7157']!.organism = {
+      scientificname: 'Hemibagrus wyckioides',
+      commonname: '',
+      taxid: 337641,
+    };
+    reverseSummary.result['7157']!.genomicinfo = [
+      {
+        chrloc: 'LG14',
+        chraccver: 'NC_080723.1',
+        chrstart: 9_799_719,
+        chrstop: 9_785_129,
+        exoncount: 13,
+      },
+    ];
+    const reverseRecord = `<?xml version="1.0"?><GBSet><GBSeq>
+      <GBSeq_locus>NC_TEST</GBSeq_locus><GBSeq_length>100</GBSeq_length>
+      <GBSeq_moltype>DNA</GBSeq_moltype><GBSeq_definition>Hemibagrus wyckioides scaffold</GBSeq_definition>
+      <GBSeq_primary-accession>NC_TEST</GBSeq_primary-accession><GBSeq_accession-version>NC_080723.1</GBSeq_accession-version>
+      <GBSeq_sequence>${'A'.repeat(100)}</GBSeq_sequence><GBSeq_feature-table>
+        <GBFeature><GBFeature_key>mRNA</GBFeature_key><GBFeature_location>complement(join(81..100,41..60,1..20))</GBFeature_location>
+          <GBFeature_intervals><GBInterval><GBInterval_from>100</GBInterval_from><GBInterval_to>81</GBInterval_to><GBInterval_accession>NC_080723.1</GBInterval_accession></GBInterval>
+            <GBInterval><GBInterval_from>60</GBInterval_from><GBInterval_to>41</GBInterval_to><GBInterval_accession>NC_080723.1</GBInterval_accession></GBInterval>
+            <GBInterval><GBInterval_from>20</GBInterval_from><GBInterval_to>1</GBInterval_to><GBInterval_accession>NC_080723.1</GBInterval_accession></GBInterval>
+          </GBFeature_intervals><GBFeature_quals>
+            <GBQualifier><GBQualifier_name>product</GBQualifier_name><GBQualifier_value>YjmC transcript variant X1</GBQualifier_value></GBQualifier>
+            <GBQualifier><GBQualifier_name>transcript_id</GBQualifier_name><GBQualifier_value>XM_REVERSE.1</GBQualifier_value></GBQualifier>
+            <GBQualifier><GBQualifier_name>db_xref</GBQualifier_name><GBQualifier_value>GeneID:7157</GBQualifier_value></GBQualifier>
+          </GBFeature_quals>
+        </GBFeature>
+        <GBFeature><GBFeature_key>CDS</GBFeature_key><GBFeature_location>complement(join(86..95,46..55,6..15))</GBFeature_location>
+          <GBFeature_intervals><GBInterval><GBInterval_from>95</GBInterval_from><GBInterval_to>86</GBInterval_to><GBInterval_accession>NC_080723.1</GBInterval_accession></GBInterval>
+            <GBInterval><GBInterval_from>55</GBInterval_from><GBInterval_to>46</GBInterval_to><GBInterval_accession>NC_080723.1</GBInterval_accession></GBInterval>
+            <GBInterval><GBInterval_from>15</GBInterval_from><GBInterval_to>6</GBInterval_to><GBInterval_accession>NC_080723.1</GBInterval_accession></GBInterval>
+          </GBFeature_intervals><GBFeature_quals>
+            <GBQualifier><GBQualifier_name>product</GBQualifier_name><GBQualifier_value>YjmC isoform X1</GBQualifier_value></GBQualifier>
+            <GBQualifier><GBQualifier_name>db_xref</GBQualifier_name><GBQualifier_value>GeneID:7157</GBQualifier_value></GBQualifier>
+          </GBFeature_quals>
+        </GBFeature>
+        <GBFeature><GBFeature_key>CDS</GBFeature_key><GBFeature_location>complement(join(86..95,46..55,6..15))</GBFeature_location>
+          <GBFeature_intervals><GBInterval><GBInterval_from>95</GBInterval_from><GBInterval_to>86</GBInterval_to><GBInterval_accession>NC_080723.1</GBInterval_accession></GBInterval>
+            <GBInterval><GBInterval_from>55</GBInterval_from><GBInterval_to>46</GBInterval_to><GBInterval_accession>NC_080723.1</GBInterval_accession></GBInterval>
+            <GBInterval><GBInterval_from>15</GBInterval_from><GBInterval_to>6</GBInterval_to><GBInterval_accession>NC_080723.1</GBInterval_accession></GBInterval>
+          </GBFeature_intervals><GBFeature_quals>
+            <GBQualifier><GBQualifier_name>product</GBQualifier_name><GBQualifier_value>YjmC isoform X1</GBQualifier_value></GBQualifier>
+            <GBQualifier><GBQualifier_name>db_xref</GBQualifier_name><GBQualifier_value>GeneID:7157</GBQualifier_value></GBQualifier>
+          </GBFeature_quals>
+        </GBFeature>
+      </GBSeq_feature-table></GBSeq></GBSet>`;
+    const { database } = makeDatabase((_url, params) => {
+      if (params.get('db') === 'gene') return reverseSummary;
+      if (params.get('db') === 'taxonomy') {
+        return `<TaxaSet><Taxon><TaxId>337641</TaxId><LineageEx>
+          <Taxon><ScientificName>Actinopteri</ScientificName><Rank>class</Rank></Taxon>
+          <Taxon><ScientificName>Siluriformes</ScientificName><Rank>order</Rank></Taxon>
+        </LineageEx></Taxon></TaxaSet>`;
+      }
+      return reverseRecord;
+    });
+
+    const result = await database.getGeneCdsBed('7157', 'YjmC');
+    expect(result).toMatchObject({
+      ok: true,
+      data: {
+        lines: [
+          'Actinopteri_Siluriformes_Hemibagrus_wyckioides_YjmC1\t6\t15\tCDS',
+          'Actinopteri_Siluriformes_Hemibagrus_wyckioides_YjmC1\t26\t35\tCDS',
+          'Actinopteri_Siluriformes_Hemibagrus_wyckioides_YjmC1\t46\t55\tCDS',
+        ],
+      },
+    });
+  });
+
   it('returns safe partial success when one transcript record cannot be retrieved', async () => {
     const adapter: AxiosAdapter = async (config) => {
       const params = new URLSearchParams();

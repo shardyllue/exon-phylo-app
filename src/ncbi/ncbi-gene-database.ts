@@ -518,11 +518,24 @@ export class NcbiGeneDatabase extends GeneDatabase {
             intervals,
           });
       }
-      const cdsFeatures = genomic.features.filter(({ feature }) => {
+      const seenCdsFeatures = new Set<string>();
+      const cdsFeatures = genomic.features.filter(({ feature, intervals }) => {
         const parsedFeature = genBankFeatureSchema.safeParse(feature);
-        return (
-          parsedFeature.success && parsedFeature.data.GBFeature_key === 'CDS'
-        );
+        if (
+          !parsedFeature.success ||
+          parsedFeature.data.GBFeature_key !== 'CDS'
+        ) {
+          return false;
+        }
+        const qualifiers = getFeatureQualifiers(parsedFeature.data);
+        const key = [
+          qualifiers.transcript_id?.[0],
+          qualifiers.product?.[0],
+          intervals.map(({ start, end }) => `${start}-${end}`).join(','),
+        ].join('|');
+        if (seenCdsFeatures.has(key)) return false;
+        seenCdsFeatures.add(key);
+        return true;
       });
       const records: BedRecord[] = cdsFeatures.flatMap(
         ({ feature, intervals }) => {
@@ -804,7 +817,10 @@ export class NcbiGeneDatabase extends GeneDatabase {
         )
           return [];
         return [
-          { start: interval.GBInterval_from, end: interval.GBInterval_to },
+          {
+            start: Math.min(interval.GBInterval_from, interval.GBInterval_to),
+            end: Math.max(interval.GBInterval_from, interval.GBInterval_to),
+          },
         ];
       });
       const qualifiers = getFeatureQualifiers(parsedFeature.data);
