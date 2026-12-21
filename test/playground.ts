@@ -8,7 +8,7 @@ const exon = new NcbiExon({
 });
 
 const matches = await exon.searchGenes({
-  organism: 'Anarhichas minor',
+  organism: 'Genypterus blacodes',
   gene: 'YjmC',
   limit: 10,
 });
@@ -53,6 +53,17 @@ if (!matches.ok) {
       }
     } else {
       console.error('Transcript retrieval failed:', transcripts.error);
+    }
+
+    const cdsBed = await exon.getGeneCdsBed(geneId, 'YjmC');
+    if (cdsBed.ok) {
+      console.log('CDS summary lines:\n' + cdsBed.data.text);
+      console.log('BED12 file contents:\n' + cdsBed.data.bed);
+      if (cdsBed.metadata.warnings?.length) {
+        console.warn('CDS BED warnings:', cdsBed.metadata.warnings);
+      }
+    } else {
+      console.error('CDS BED retrieval failed:', cdsBed.error);
     }
   }
 }

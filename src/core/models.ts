@@ -57,3 +57,45 @@ export interface GeneTranscript {
   mrna?: SequenceRecord;
   cds?: SequenceRecord;
 }
+
+export interface BedRecord {
+  chrom: string;
+  /** BED uses zero-based, half-open coordinates. */
+  chromStart: number;
+  chromEnd: number;
+  name: string;
+  score: 0;
+  strand: '+' | '-';
+  thickStart: number;
+  thickEnd: number;
+  itemRgb: '0';
+  blockCount: number;
+  blockSizes: number[];
+  blockStarts: number[];
+  organism?: string;
+  taxonomicClass?: string;
+  taxonomicOrder?: string;
+  geneId: string;
+  geneSymbol?: string;
+  transcriptAccession: string;
+  feature: 'CDS';
+  product?: string;
+  /** BED12 fields followed by organism, taxonomy, gene IDs, transcript, feature, and product. */
+  bed: string;
+}
+
+/** BED12 plus taxonomic and gene metadata for all annotated transcript CDSs. */
+export interface GeneCdsBed {
+  geneId: string;
+  geneSymbol?: string;
+  organism?: string;
+  taxonomicClass?: string;
+  taxonomicOrder?: string;
+  records: BedRecord[];
+  /** All tab-delimited BED lines joined by newlines, ready to save as a .bed file. */
+  bed: string;
+  /** Human-readable line per CDS exon after matching it to the mRNA transcript. */
+  lines: string[];
+  /** Human-readable lines joined by newlines, in the requested display order. */
+  text: string;
+}

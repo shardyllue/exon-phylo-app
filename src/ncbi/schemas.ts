@@ -130,3 +130,68 @@ export const genBankRecordSchema = z
       .optional(),
   })
   .passthrough();
+
+const genBankIntervalSchema = z.object({
+  GBInterval_from: z.union([
+    z.number().int().positive(),
+    z.string().regex(/^\d+$/).transform(Number),
+  ]),
+  GBInterval_to: z.union([
+    z.number().int().positive(),
+    z.string().regex(/^\d+$/).transform(Number),
+  ]),
+  GBInterval_accession: z.string().optional(),
+});
+
+const genBankQualifierSchema = z.object({
+  GBQualifier_name: z.string(),
+  GBQualifier_value: z.union([z.string(), z.number()]).transform(String),
+});
+
+export const genBankFeatureSchema = z.object({
+  GBFeature_key: z.string(),
+  GBFeature_location: z.string().optional(),
+  GBFeature_intervals: z
+    .object({
+      GBInterval: z.union([
+        genBankIntervalSchema,
+        z.array(genBankIntervalSchema),
+      ]),
+    })
+    .optional(),
+  GBFeature_quals: z
+    .object({
+      GBQualifier: z.union([
+        genBankQualifierSchema,
+        z.array(genBankQualifierSchema),
+      ]),
+    })
+    .optional(),
+});
+
+const taxonomyNodeSchema: z.ZodType<{
+  TaxId?: string;
+  ScientificName?: string;
+  Rank?: string;
+  LineageEx?: { Taxon: unknown };
+}> = z
+  .object({
+    TaxId: xmlText.optional(),
+    ScientificName: xmlText.optional(),
+    Rank: xmlText.optional(),
+    LineageEx: z
+      .object({
+        Taxon: z.union([
+          z.object({}).passthrough(),
+          z.array(z.object({}).passthrough()),
+        ]),
+      })
+      .optional(),
+  })
+  .passthrough();
+
+export const ncbiTaxonomySchema = z.object({
+  TaxaSet: z.object({
+    Taxon: taxonomyNodeSchema,
+  }),
+});

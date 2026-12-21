@@ -43,6 +43,41 @@ feature coordinates in the mature transcript record. A transcript without a
 CDS keeps its sequence and omits `cds`; retrieval failures for only some
 transcripts are returned as successful partial data with warnings.
 
+To export genomic CDS coordinates with taxonomic class/order, gene ID, symbol,
+and transcript accession in extended BED12, use `getGeneCdsBed`:
+
+```ts
+const cdsBed = await exon.getGeneCdsBed('142991958');
+if (cdsBed.ok) {
+  console.log(cdsBed.data.text); // organism, class, order, range, gene
+  console.log(cdsBed.data.bed); // standard BED12 lines
+  console.log(cdsBed.data.records); // individual BED12 coordinates and metadata
+}
+```
+
+The readable `text` / `lines` output pairs genomic CDS and mRNA features by
+transcript accession or variant, intersects their genomic intervals, and maps
+the CDS intersections to one-based coordinates in the spliced mRNA. It writes
+one line per CDS exon as
+`Class_Order_Scientific_name_GeneNameTranscriptNumber<TAB>start<TAB>end<TAB>CDS`.
+Pass the gene label (for example, `YjmC`) as the optional second argument to
+`getGeneCdsBed`; without it, the adapter derives a name from NCBI's annotation.
+Transcript numbering follows annotated variants where available and is stable
+across the combined mRNA/CDS records.
+Standard genomic BED12 output remains available in `bed` and `records`.
+
+The first 12 columns follow BED12: chromosome accession, zero-based start,
+half-open end, name, score, strand, thick start/end, RGB, exon block count,
+block sizes and block starts. Additional columns hold scientific name, class,
+order, Gene ID, gene symbol, transcript accession, `CDS` and annotated product.
+For
+`Genypterus blacodes` / `YjmC`, values include class `Actinopteri`, order
+`Ophidiiformes`, Gene ID `142991958`, and transcript accessions
+`XM_076142168.1` and `XM_076142167.1`. There is one BED line per annotated CDS
+transcript; NCBI genomic feature intervals are used so coordinates refer to the
+genome, not the spliced transcript. Missing ranks are omitted from optional
+metadata and reported in `metadata.warnings`.
+
 `Exon` delegates only to the `GeneDatabase` and optional `SequenceAligner`
 ports. `NcbiExon` wires in the NCBI database; alignment is intentionally an
 abstraction only and no alignment algorithm is included.

@@ -1,5 +1,6 @@
 import type {
   GeneInfo,
+  GeneCdsBed,
   GeneSearchHit,
   GeneSearchInput,
   GeneTranscript,
@@ -17,6 +18,10 @@ export abstract class GeneDatabase {
   abstract getGeneTranscripts(
     geneId: string,
   ): Promise<ApiResult<GeneTranscript[]>>;
+  abstract getGeneCdsBed(
+    geneId: string,
+    geneName?: string,
+  ): Promise<ApiResult<GeneCdsBed>>;
 }
 
 /** Alignment capability boundary. No alignment algorithm is bundled here. */

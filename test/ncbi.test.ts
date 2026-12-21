@@ -6,6 +6,7 @@ import type {
   ApiResult,
   GeneSearchHit,
   GeneInfo,
+  GeneCdsBed,
   GeneTranscript,
   SequenceRecord,
 } from '../src/index.js';
@@ -47,32 +48,6 @@ const geneSummary = {
     },
   },
 };
-
-// Real Gene IDs returned by exploratory NCBI ESearch for the supplied
-// organism/symbol pairs (December 2026). “2” means two separate Gene records.
-const requestedGenes = [
-  { organism: 'Acanthochromis polyacanthus', gene: 'YjmC', ids: ['110950271'] },
-  { organism: 'Acanthopagrus latus', gene: 'YjmC', ids: ['119025144'] },
-  { organism: 'Acipenser ruthenus', gene: 'YjmC', ids: ['117434722', '117432450'] },
-  { organism: 'Alosa alosa', gene: 'YjmC', ids: ['125303347'] },
-  { organism: 'Alosa pseudoharengus', gene: 'YjmC', ids: ['143139707'] },
-  { organism: 'Alosa sapidissima', gene: 'YjmC', ids: ['121723434'] },
-  { organism: 'Amia ocellicauda', gene: 'YjmC', ids: ['136747830'] },
-  { organism: 'Ammodytes marinus', gene: 'YjmC', ids: ['307251206', '307251205'] },
-  { organism: 'Amphiprion ocellaris', gene: 'YjmC', ids: ['111581652', '111582799'] },
-  { organism: 'Anabas testudineus', gene: 'YjmC', ids: ['113166099'] },
-  { organism: 'Anarhichas minor', gene: 'YjmC', ids: ['142947702'] },
-  { organism: 'Anarrhichthys ocellatus', gene: 'YjmC', ids: ['116395171'] },
-  { organism: 'Anguilla anguilla', gene: 'YjmC', ids: ['118214802'] },
-  { organism: 'Anguilla rostrata', gene: 'YjmC', ids: ['135241566'] },
-  { organism: 'Anoplopoma fimbria', gene: 'YjmC', ids: ['129108360'] },
-  { organism: 'Antennarius striatus', gene: 'YjmC', ids: ['137593429'] },
-  { organism: 'Archocentrus centrarchus', gene: 'YjmC', ids: ['115781878'] },
-  { organism: 'Argentina silus', gene: 'YjmC', ids: ['310802795'] },
-  { organism: 'Methanobacterium alkalithermotolerans', gene: 'ComC', ids: ['64820134'] },
-  { organism: 'Methanobacterium aridiramus', gene: 'ComC', ids: ['82295388'] },
-  { organism: 'Methanobacterium congolense', gene: 'ComC', ids: ['30412873'] },
-];
 
 const codingRecord = `<?xml version="1.0"?><GBSet><GBSeq>
   <GBSeq_locus>NM_TEST</GBSeq_locus><GBSeq_length>12</GBSeq_length>
@@ -172,6 +147,17 @@ describe('NcbiGeneDatabase', () => {
           metadata: { provider: 'memory', requestId: '4' },
         };
       }
+      async getGeneCdsBed(): Promise<ApiResult<GeneCdsBed>> {
+        return {
+          ok: true,
+          data: {
+            geneId: 'local:1',
+            records: [],
+            bed: '',
+          },
+          metadata: { provider: 'memory', requestId: '5' },
+        };
+      }
     }
     class TestExon extends Exon {
       constructor() {
@@ -226,7 +212,7 @@ describe('NcbiGeneDatabase', () => {
     expect(requests[0]?.params.get('term')).toContain(
       '"Homo sapiens"[Organism]',
     );
-    expect(requests[0]?.params.get('term')).toContain('"TP53"[Gene Name]');
+    expect(requests[0]?.params.get('term')).toContain('"TP53"[All Fields]');
     expect(requests[0]?.params.get('tool')).toBe('test-tool');
     expect(requests[0]?.params.get('email')).toBe('test@example.invalid');
     expect(requests[0]?.config.timeout).toBe(1234);
@@ -335,6 +321,83 @@ describe('NcbiGeneDatabase', () => {
     expect(result.metadata.warnings).toContain(
       'One or more transcript records have no CDS feature; CDS is omitted for those records.',
     );
+  });
+
+  it('exports genomic CDS features as BED12 with taxonomy and gene metadata', async () => {
+    const taxonomy = `<?xml version="1.0"?><TaxaSet><Taxon>
+      <TaxId>154954</TaxId><ScientificName>Genypterus blacodes</ScientificName>
+      <LineageEx>
+        <Taxon><ScientificName>Actinopteri</ScientificName><Rank>class</Rank></Taxon>
+        <Taxon><ScientificName>Ophidiiformes</ScientificName><Rank>order</Rank></Taxon>
+      </LineageEx>
+    </Taxon></TaxaSet>`;
+    const fishGeneSummary = structuredClone(geneSummary);
+    fishGeneSummary.result['7157']!.organism = {
+      scientificname: 'Genypterus blacodes',
+      commonname: 'pink cusk-eel',
+      taxid: 154954,
+    };
+    const genomicRecord = `<?xml version="1.0"?><GBSet><GBSeq>
+      <GBSeq_locus>NW_TEST</GBSeq_locus><GBSeq_length>100</GBSeq_length>
+      <GBSeq_moltype>DNA</GBSeq_moltype><GBSeq_definition>Genypterus blacodes scaffold</GBSeq_definition>
+      <GBSeq_primary-accession>NW_TEST</GBSeq_primary-accession><GBSeq_accession-version>NC_000017.11</GBSeq_accession-version>
+      <GBSeq_sequence>${'A'.repeat(100)}</GBSeq_sequence><GBSeq_feature-table>
+        <GBFeature><GBFeature_key>mRNA</GBFeature_key><GBFeature_location>join(11..20,41..50)</GBFeature_location>
+          <GBFeature_intervals><GBInterval><GBInterval_from>11</GBInterval_from><GBInterval_to>20</GBInterval_to><GBInterval_accession>NC_000017.11</GBInterval_accession></GBInterval>
+            <GBInterval><GBInterval_from>41</GBInterval_from><GBInterval_to>50</GBInterval_to><GBInterval_accession>NC_000017.11</GBInterval_accession></GBInterval>
+          </GBFeature_intervals><GBFeature_quals>
+            <GBQualifier><GBQualifier_name>transcript_id</GBQualifier_name><GBQualifier_value>XM_TEST.1</GBQualifier_value></GBQualifier>
+            <GBQualifier><GBQualifier_name>product</GBQualifier_name><GBQualifier_value>example transcript variant X1, mRNA</GBQualifier_value></GBQualifier>
+            <GBQualifier><GBQualifier_name>db_xref</GBQualifier_name><GBQualifier_value>GeneID:7157</GBQualifier_value></GBQualifier>
+          </GBFeature_quals>
+        </GBFeature>
+        <GBFeature><GBFeature_key>CDS</GBFeature_key><GBFeature_location>join(11..20,41..50)</GBFeature_location>
+          <GBFeature_intervals><GBInterval><GBInterval_from>11</GBInterval_from><GBInterval_to>20</GBInterval_to><GBInterval_accession>NC_000017.11</GBInterval_accession></GBInterval>
+            <GBInterval><GBInterval_from>41</GBInterval_from><GBInterval_to>50</GBInterval_to><GBInterval_accession>NC_000017.11</GBInterval_accession></GBInterval>
+          </GBFeature_intervals><GBFeature_quals>
+            <GBQualifier><GBQualifier_name>transcript_id</GBQualifier_name><GBQualifier_value>XM_TEST.1</GBQualifier_value></GBQualifier>
+            <GBQualifier><GBQualifier_name>db_xref</GBQualifier_name><GBQualifier_value>GeneID:7157</GBQualifier_value></GBQualifier>
+            <GBQualifier><GBQualifier_name>product</GBQualifier_name><GBQualifier_value>example isoform X1</GBQualifier_value></GBQualifier>
+          </GBFeature_quals>
+        </GBFeature>
+      </GBSeq_feature-table></GBSeq></GBSet>`;
+    const { database } = makeDatabase((_url, params) => {
+      if (params.get('db') === 'gene') return fishGeneSummary;
+      if (params.get('db') === 'taxonomy') return taxonomy;
+      return genomicRecord;
+    });
+
+    const result = await database.getGeneCdsBed('7157', 'YjmC');
+    expect(result).toMatchObject({
+      ok: true,
+      data: {
+        geneId: '7157',
+        geneSymbol: 'TP53',
+        organism: 'Genypterus blacodes',
+        taxonomicClass: 'Actinopteri',
+        taxonomicOrder: 'Ophidiiformes',
+        records: [
+          {
+            chrom: 'NC_000017.11',
+            chromStart: 7668430,
+            chromEnd: 7668470,
+            blockCount: 2,
+            blockSizes: [10, 10],
+            blockStarts: [0, 30],
+            transcriptAccession: 'XM_TEST.1',
+            feature: 'CDS',
+            product: 'example isoform X1',
+            bed: 'NC_000017.11\t7668430\t7668470\t7157|TP53|XM_TEST.1|CDS\t0\t-\t7668430\t7668470\t0\t2\t10,10\t0,30\tGenypterus blacodes\tActinopteri\tOphidiiformes\t7157\tTP53\tXM_TEST.1\tCDS\texample isoform X1',
+          },
+        ],
+        bed: expect.stringContaining('XM_TEST.1\tCDS\texample isoform X1'),
+        lines: [
+          'Actinopteri_Ophidiiformes_Genypterus_blacodes_YjmC1\t1\t10\tCDS',
+          'Actinopteri_Ophidiiformes_Genypterus_blacodes_YjmC1\t11\t20\tCDS',
+        ],
+        text: 'Actinopteri_Ophidiiformes_Genypterus_blacodes_YjmC1\t1\t10\tCDS\nActinopteri_Ophidiiformes_Genypterus_blacodes_YjmC1\t11\t20\tCDS',
+      },
+    });
   });
 
   it('returns safe partial success when one transcript record cannot be retrieved', async () => {

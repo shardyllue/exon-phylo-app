@@ -1,5 +1,6 @@
 import type {
   GeneInfo,
+  GeneCdsBed,
   GeneSearchHit,
   GeneSearchInput,
   GeneTranscript,
@@ -33,6 +34,13 @@ export abstract class Exon {
 
   getGeneTranscripts(geneId: string): Promise<ApiResult<GeneTranscript[]>> {
     return this.geneDatabase.getGeneTranscripts(geneId);
+  }
+
+  getGeneCdsBed(
+    geneId: string,
+    geneName?: string,
+  ): Promise<ApiResult<GeneCdsBed>> {
+    return this.geneDatabase.getGeneCdsBed(geneId, geneName);
   }
 
   align(sequences: SequenceRecord[]): Promise<ApiResult<AlignmentResult>> {

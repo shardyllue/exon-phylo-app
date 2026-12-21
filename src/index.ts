@@ -12,6 +12,8 @@ export {
 } from './core/ports.js';
 export type {
   GeneInfo,
+  BedRecord,
+  GeneCdsBed,
   GeneLocation,
   GeneSearchHit,
   GeneSearchInput,
