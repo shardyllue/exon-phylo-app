@@ -275,7 +275,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@exon-phylo/api@workspace:.":
+"@exon-phylo/api@workspace:., @exon-phylo/api@workspace:^":
   version: 0.0.0-use.local
   resolution: "@exon-phylo/api@workspace:."
   dependencies:
@@ -291,6 +291,18 @@ __metadata:
     vite: "npm:^8.4.2"
     vitest: "npm:^5.1.2"
     zod: "npm:^4.6.7"
+  languageName: unknown
+  linkType: soft
+
+"@exon-phylo/bed-to-word-example@workspace:Example":
+  version: 0.0.0-use.local
+  resolution: "@exon-phylo/bed-to-word-example@workspace:Example"
+  dependencies:
+    "@exon-phylo/api": "workspace:^"
+    "@types/node": "npm:^26.6.12"
+    docx: "npm:^9.19.0"
+    tsx: "npm:^4.23.16"
+    typescript: "npm:~5.9.3"
   languageName: unknown
   linkType: soft
 
@@ -529,6 +541,15 @@ __metadata:
   version: 7.0.15
   resolution: "@types/json-schema@npm:7.0.15"
   checksum: 10c0/a996a745e6c5d60292f36731dd41341339d4eeed8180bb09226e5c8d23759067692b1d88e5d91d72ee83dfc00d3aca8e7bd43ea120516c17922cbcb7c3e252db
+  languageName: node
+  linkType: hard
+
+"@types/node@npm:^26.6.12, @types/node@npm:^26.6.2":
+  version: 26.6.12
+  resolution: "@types/node@npm:26.6.12"
+  dependencies:
+    undici-types: "npm:~8.9.0"
+  checksum: 10c0/b14bf7f9c70115e5fb5d908e59546ec1573a3f04b3df49d49f35e1f439871361e52f585c7e4cb1c4d49e4246aa06f6909bce2570b63803eee13ccfa555786d31
   languageName: node
   linkType: hard
 
@@ -949,6 +970,17 @@ __metadata:
   languageName: node
   linkType: hard
 
+"docx@npm:^9.19.0":
+  version: 9.19.0
+  resolution: "docx@npm:9.19.0"
+  dependencies:
+    "@types/node": "npm:^26.6.2"
+    fflate: "npm:^0.8.3"
+    nanoid: "npm:^6.0.1"
+  checksum: 10c0/6393930d49643b17fcbff712235fd11e0a4de811c93c5b85d868b1b0af3a7118b8b89d45c57cd33b0f283a980b31a80e7bd052f6ed23067e4d53c939bd80d712
+  languageName: node
+  linkType: hard
+
 "dunder-proto@npm:^1.0.1":
   version: 1.0.1
   resolution: "dunder-proto@npm:1.0.1"
@@ -1307,6 +1339,13 @@ __metadata:
     picomatch:
       optional: true
   checksum: 10c0/e345083c4306b3aed6cb8ec551e26c36bab5c511e99ea4576a16750ddc8d3240e63826cc624f5ae17ad4dc82e68a253213b60d556c11bfad064b7607847ed07f
+  languageName: node
+  linkType: hard
+
+"fflate@npm:^0.8.3":
+  version: 0.8.4
+  resolution: "fflate@npm:0.8.4"
+  checksum: 10c0/3153e13bf21afc3456eead0e895d12d964bfd89e36e67e2be1fb4197835b0618ef4f606049b4b712cc88aaada1175806d9821d7853adfc9cc8e7bc5e6a24e815
   languageName: node
   linkType: hard
 
@@ -1834,6 +1873,15 @@ __metadata:
   languageName: node
   linkType: hard
 
+"nanoid@npm:^6.0.1":
+  version: 6.0.2
+  resolution: "nanoid@npm:6.0.2"
+  bin:
+    nanoid: bin/nanoid.js
+  checksum: 10c0/3c0223d2e658e6bab838af37112731df28eb5146b982e1b89bc1889b7a1476e0a36b4aa37ac6a567e7ebaf22a690d7916a80143a84cef77bd77416d0f1d20b9c
+  languageName: node
+  linkType: hard
+
 "napi-windows-process-start-time@npm:^0.1.0":
   version: 0.1.0
   resolution: "napi-windows-process-start-time@npm:0.1.0"
@@ -2231,6 +2279,13 @@ __metadata:
     tsc: bin/tsc
     tsserver: bin/tsserver
   checksum: 10c0/ad09fdf7a756814dce65bc60c1657b40d44451346858eea230e10f2e95a289d9183b6e32e5c11e95acc0ccc214b4f36289dcad4bf1886b0adb84d711d336a430
+  languageName: node
+  linkType: hard
+
+"undici-types@npm:~8.9.0":
+  version: 8.9.0
+  resolution: "undici-types@npm:8.9.0"
+  checksum: 10c0/51c712c20c087368f62c6fc0f2bc49fa76bfe5dec28ff01584bb677ff29b0622569783c02d43e151143808c48c0503f804093bd2c491b10f2a830138034cb451
   languageName: node
   linkType: hard
 

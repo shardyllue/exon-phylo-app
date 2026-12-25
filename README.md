@@ -56,14 +56,22 @@ if (cdsBed.ok) {
 ```
 
 The readable `text` / `lines` output pairs genomic CDS and mRNA features by
-transcript accession or variant, intersects their genomic intervals, and maps
-the CDS intervals through the spliced mRNA exons to transcript coordinates. It writes
-one line per CDS exon as
-`Class_Order_Scientific_name_GeneNameTranscriptNumber<TAB>start<TAB>end<TAB>CDS`.
+transcript accession or variant and reports intervals relative to the gene's
+genomic location (one-based, inclusive). It splits the gene span at annotated
+exon boundaries from the first BED12 transcript and labels each row `CDS` as
+requested by this export format. The label is
+`Class_Order_Scientific_name_GeneName<number><TAB>start<TAB>end<TAB>CDS`.
+The optional third argument to `getGeneCdsBed` sets that positive integer
+`<number>` (default `1`), allowing callers to label multiple matched gene IDs
+as `YjmC1`, `YjmC2`, and so on.
+When multiple transcripts are annotated, all remain available in `records` and
+`bed`; readable lines use the first returned transcript, preferring a joined
+(multi-exon) mRNA when one is available.
 Pass the gene label (for example, `YjmC`) as the optional second argument to
 `getGeneCdsBed`; without it, the adapter derives a name from NCBI's annotation.
-Transcript numbering follows annotated variants where available and is stable
-across the combined mRNA/CDS records.
+The readable text suffix is the gene number supplied by the caller (default
+`1`); BED12 records retain their NCBI transcript accessions and are returned one
+per annotated CDS transcript.
 Standard genomic BED12 output remains available in `bed` and `records`.
 
 The first 12 columns follow BED12: chromosome accession, zero-based start,
@@ -78,6 +86,14 @@ transcript; NCBI genomic feature intervals are used so coordinates refer to the
 genome, not the spliced transcript. Missing ranks are omitted from optional
 metadata and reported in `metadata.warnings`.
 
+CDS and mRNA features are paired by transcript accession, variant, product,
+interval containment and finally by genomic interval. When ESummary has no
+genomic location (common for prokaryotic genes), `getGeneCdsBed` falls back to
+the genomic location in the Entrez Gene XML record and to CDS-only annotations.
+For such non-spliced genes the CDS is mapped to itself, so transcript
+coordinates equal the CDS length. When a genomic region contains only a `gene`
+feature and no matching mRNA or CDS, an empty BED is returned with a warning.
+
 `Exon` delegates only to the `GeneDatabase` and optional `SequenceAligner`
 ports. `NcbiExon` wires in the NCBI database; alignment is intentionally an
 abstraction only and no alignment algorithm is included.
@@ -90,7 +106,7 @@ and uses the official E-utilities base URL
 
 | Operation          | Requests and relevant parameters                                                                                                                                                 | Response handling                                                                                                                                                                                                                                                                                                                                                                               |
 | ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Gene search        | `esearch.fcgi?db=gene&term=("organism"[Organism]) AND ("gene"[Gene Name])&retmode=json&retmax=...&retstart=...`                                                                  | Validates `esearchresult.count`, `retstart`, `retmax`, and `idlist`, then uses ESummary for stable IDs and optional labels.                                                                                                                                                                                                                                                                     |
+| Gene search        | `esearch.fcgi?db=gene&term=("organism"[Organism]) AND ("gene"[All Fields])&retmode=json&retmax=...&retstart=...`                                                                 | Validates `esearchresult.count`, `retstart`, `retmax`, and `idlist`, then uses ESummary for stable IDs and optional labels.                                                                                                                                                                                                                                                                     |
 | Gene information   | `esummary.fcgi?db=gene&id=...&retmode=json`                                                                                                                                      | Maps the `result.uids` and per-UID records; `genomicinfo` coordinates, names, aliases and organism fields remain optional. Gene ESummary genomic endpoints are zero-based; each endpoint is incremented to expose one-based inclusive `GeneLocation` coordinates and EFetch `seq_start`/`seq_stop` coordinates. Reverse-strand endpoints are normalized low-to-high with `strand=2` for EFetch. |
 | Gene genomic FASTA | ESummary for `genomicinfo`, then `efetch.fcgi?db=nuccore&id=<chraccver>&seq_start=...&seq_stop=...&strand=1                                                                      | 2&rettype=fasta&retmode=text`                                                                                                                                                                                                                                                                                                                                                                   | Parses and validates the FASTA header and sequence. The first ESummary genomic assembly location is used; multiple locations produce a warning. |
 | RefSeq transcripts | `elink.fcgi?dbfrom=gene&db=nuccore&id=...&linkname=gene_nuccore_refseqrna&retmode=json`, followed by one `efetch.fcgi?db=nuccore&id=<uid>&rettype=gb&retmode=xml` per linked UID | Validates the link IDs and GenBank XML record, reads accession/title/molecule type/sequence, extracts CDS from the `CDS` feature, preserves noncoding transcripts, and warns on absent CDS or partial retrieval.                                                                                                                                                                                |

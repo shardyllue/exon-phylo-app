@@ -1,14 +1,15 @@
 import type {
-  GeneInfo,
+  ApiResult,
+  AlignmentResult,
   GeneCdsBed,
+  GeneInfo,
   GeneSearchHit,
   GeneSearchInput,
   GeneTranscript,
   SequenceRecord,
-} from './models.js';
-import type { ApiResult } from './result.js';
+} from '../types/index.js';
 
-/** Provider-neutral port for gene search, metadata, and sequence retrieval. */
+/** Provider-neutral contract for gene search and retrieval. */
 export abstract class GeneDatabase {
   abstract searchGenes(
     input: GeneSearchInput,
@@ -21,6 +22,7 @@ export abstract class GeneDatabase {
   abstract getGeneCdsBed(
     geneId: string,
     geneName?: string,
+    geneNumber?: number,
   ): Promise<ApiResult<GeneCdsBed>>;
 }
 
@@ -31,7 +33,4 @@ export abstract class SequenceAligner {
   ): Promise<ApiResult<AlignmentResult>>;
 }
 
-export interface AlignmentResult {
-  format: string;
-  content: string;
-}
+export type { AlignmentResult } from '../types/alignment.js';

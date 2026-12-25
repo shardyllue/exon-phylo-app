@@ -1,4 +1,4 @@
-import type { RateLimitScheduler } from '../config.js';
+import type { RateLimitScheduler } from '../../types/index.js';
 
 const realScheduler: RateLimitScheduler = {
   sleep: (milliseconds) =>

@@ -39,8 +39,9 @@ export abstract class Exon {
   getGeneCdsBed(
     geneId: string,
     geneName?: string,
+    geneNumber?: number,
   ): Promise<ApiResult<GeneCdsBed>> {
-    return this.geneDatabase.getGeneCdsBed(geneId, geneName);
+    return this.geneDatabase.getGeneCdsBed(geneId, geneName, geneNumber);
   }
 
   align(sequences: SequenceRecord[]): Promise<ApiResult<AlignmentResult>> {

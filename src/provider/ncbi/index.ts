@@ -1,42 +1,49 @@
 import axios, { type AxiosInstance } from 'axios';
 import { XMLParser } from 'fast-xml-parser';
 import { z } from 'zod';
-import { DEFAULT_NCBI_CONFIG, type NcbiConfig } from '../config.js';
+import { DEFAULT_NCBI_CONFIG } from '../../config.js';
 import type {
   GeneInfo,
   GeneCdsBed,
-  BedRecord,
   GeneLocation,
   GeneSearchHit,
   GeneSearchInput,
   GeneTranscript,
-  MoleculeType,
   SequenceRecord,
-} from '../core/models.js';
-import { GeneDatabase } from '../core/ports.js';
+} from '../../types/index.js';
+import { GeneDatabase } from '../../core/ports.js';
 import {
   failure,
   success,
   type ApiResult,
   type ErrorCode,
-} from '../core/result.js';
+} from '../../core/result.js';
 import { defaultNcbiRateLimiter, RequestRateLimiter } from './rate-limiter.js';
+import type { NcbiGeneDatabaseOptions } from './types/options.js';
+import { isNcbiFailure } from './internal/error-mapping.js';
+import { getGeneCdsBed } from './internal/cds-export.js';
+import { getFeatureQualifiers } from './internal/feature-helpers.js';
 import {
+  extractFeatureSequence,
+  inferMoleculeType,
+} from './internal/sequence-parsing.js';
+import type { FastaRecord } from './types/fasta-record.js';
+import {
+  entrezGeneXmlSchema,
   esearchSchema,
   geneSummaryRecordSchema,
   geneSummarySchema,
+  geneXmlTypeSchema,
   genBankRecordSchema,
   genBankFeatureSchema,
   genBankXmlSchema,
   linkSchema,
   ncbiTaxonomySchema,
-} from './schemas.js';
+} from './types/schemas.js';
 
-export interface NcbiGeneDatabaseOptions extends NcbiConfig {
-  client?: AxiosInstance;
-  /** Supply one shared limiter when coordinating several adapter instances. */
-  rateLimiter?: RequestRateLimiter;
-}
+export { NcbiExon } from './ncbi-exon.js';
+export { RequestRateLimiter, defaultNcbiRateLimiter } from './rate-limiter.js';
+export type { NcbiGeneDatabaseOptions } from './types/options.js';
 
 interface NcbiFailure extends Error {
   code: ErrorCode;
@@ -44,15 +51,16 @@ interface NcbiFailure extends Error {
   retryAfterMs?: number;
 }
 
-interface FastaRecord {
-  accession: string;
-  title?: string;
-  sequence: string;
-  fasta: string;
-}
-
 const xmlParser = new XMLParser({
   ignoreAttributes: true,
+  trimValues: true,
+  parseTagValue: false,
+  processEntities: true,
+});
+
+const entrezGeneXmlParser = new XMLParser({
+  ignoreAttributes: false,
+  attributeNamePrefix: '@_',
   trimValues: true,
   parseTagValue: false,
   processEntities: true,
@@ -423,340 +431,20 @@ export class NcbiGeneDatabase extends GeneDatabase {
    * mRNA features are paired by accession or variant; readable coordinates are
    * mapped through the spliced mRNA exon intervals.
    */
-  async getGeneCdsBed(
+  getGeneCdsBed(
     geneId: string,
     requestedGeneName?: string,
+    requestedGeneNumber = 1,
   ): Promise<ApiResult<GeneCdsBed>> {
-    const requestId = this.nextRequestId();
-    if (!geneId.trim()) {
-      return failure(
-        'INVALID_INPUT',
-        'geneId must be a non-empty identifier.',
-        'ncbi',
-        requestId,
-      );
-    }
-
-    try {
-      const geneResult = await this.getGeneInfo(geneId);
-      if (!geneResult.ok) return { ok: false, error: geneResult.error };
-      const location = geneResult.data.genomicLocations[0];
-      if (!location) {
-        return failure(
-          'NOT_FOUND',
-          `NCBI Gene '${geneId}' has no genomic sequence location for BED export.`,
-          'ncbi',
-          requestId,
-        );
-      }
-      const genomic = await this.getGenomicFeatures(
-        location.accession,
-        location.start,
-        location.stop,
-        geneId,
-      );
-      const warnings: string[] = [];
-      let taxonomicClass: string | undefined;
-      let taxonomicOrder: string | undefined;
-      const taxId = geneResult.data.organism?.taxId;
-      if (taxId !== undefined) {
-        const taxonomy = await this.getTaxonomy(taxId);
-        taxonomicClass = taxonomy.taxonomicClass;
-        taxonomicOrder = taxonomy.taxonomicOrder;
-        if (!taxonomicClass) warnings.push('NCBI taxonomy has no class rank.');
-        if (!taxonomicOrder) warnings.push('NCBI taxonomy has no order rank.');
-      } else {
-        warnings.push(
-          'Gene record has no organism TaxID; class and order are unavailable.',
-        );
-      }
-
-      const organism =
-        geneResult.data.organism?.scientificName ?? genomic.organism;
-      const mrnaByAccession = new Map<
-        string,
-        { variant?: string; intervals: Array<{ start: number; end: number }> }
-      >();
-      const mrnaByVariant = new Map<
-        string,
-        {
-          accession?: string;
-          intervals: Array<{ start: number; end: number }>;
-        }
-      >();
-      for (const { feature } of genomic.features) {
-        const parsedFeature = genBankFeatureSchema.safeParse(feature);
-        if (
-          !parsedFeature.success ||
-          parsedFeature.data.GBFeature_key !== 'mRNA'
-        )
-          continue;
-        const qualifiers = getFeatureQualifiers(parsedFeature.data);
-        const transcriptAccession = qualifiers.transcript_id?.[0];
-        const variant = getTranscriptVariant(qualifiers.product?.[0]);
-        const intervalValue =
-          parsedFeature.data.GBFeature_intervals?.GBInterval;
-        const intervals =
-          intervalValue === undefined
-            ? []
-            : Array.isArray(intervalValue)
-              ? intervalValue.map(({ GBInterval_from, GBInterval_to }) => ({
-                  start: GBInterval_from,
-                  end: GBInterval_to,
-                }))
-              : [
-                  {
-                    start: intervalValue.GBInterval_from,
-                    end: intervalValue.GBInterval_to,
-                  },
-                ];
-        if (transcriptAccession)
-          mrnaByAccession.set(transcriptAccession, { variant, intervals });
-        if (variant)
-          mrnaByVariant.set(variant, {
-            accession: transcriptAccession,
-            intervals,
-          });
-      }
-      const seenCdsFeatures = new Set<string>();
-      const cdsFeatures = genomic.features.filter(({ feature, intervals }) => {
-        const parsedFeature = genBankFeatureSchema.safeParse(feature);
-        if (
-          !parsedFeature.success ||
-          parsedFeature.data.GBFeature_key !== 'CDS'
-        ) {
-          return false;
-        }
-        const qualifiers = getFeatureQualifiers(parsedFeature.data);
-        const key = [
-          qualifiers.transcript_id?.[0],
-          qualifiers.product?.[0],
-          intervals.map(({ start, end }) => `${start}-${end}`).join(','),
-        ].join('|');
-        if (seenCdsFeatures.has(key)) return false;
-        seenCdsFeatures.add(key);
-        return true;
-      });
-      const records: BedRecord[] = cdsFeatures.flatMap(
-        ({ feature, intervals }) => {
-          const featureData = genBankFeatureSchema.safeParse(feature);
-          if (!featureData.success) return [];
-          const qualifiers = getFeatureQualifiers(featureData.data);
-          const variant = getTranscriptVariant(qualifiers.product?.[0]);
-          const transcriptAccession =
-            qualifiers.transcript_id?.[0] ??
-            (variant ? mrnaByVariant.get(variant)?.accession : undefined);
-          if (!transcriptAccession || intervals.length === 0) return [];
-          const genomicIntervals = intervals.map((interval) => ({
-            start: location.start + interval.start - 1,
-            end: location.start + interval.end - 1,
-          }));
-          const start = Math.min(
-            ...genomicIntervals.map((interval) => interval.start),
-          );
-          const end = Math.max(
-            ...genomicIntervals.map((interval) => interval.end),
-          );
-          const sorted = [...genomicIntervals].sort(
-            (left, right) => left.start - right.start,
-          );
-          const chromStart = start - 1;
-          const chromEnd = end;
-          const blockSizes = sorted.map(
-            (interval) => interval.end - interval.start + 1,
-          );
-          const blockStarts = sorted.map((interval) => interval.start - start);
-          const strand = location.strand === 'reverse' ? '-' : '+';
-          const product = qualifiers.product?.[0];
-          const name = [
-            geneResult.data.id,
-            geneResult.data.symbol ?? 'gene',
-            transcriptAccession,
-            'CDS',
-          ].join('|');
-          const bedFields = [
-            location.accession,
-            chromStart,
-            chromEnd,
-            name,
-            0,
-            strand,
-            chromStart,
-            chromEnd,
-            '0',
-            sorted.length,
-            blockSizes.join(','),
-            blockStarts.join(','),
-            organism,
-            taxonomicClass,
-            taxonomicOrder,
-            geneResult.data.id,
-            geneResult.data.symbol ?? '',
-            transcriptAccession,
-            'CDS',
-            product ?? '',
-          ];
-          return [
-            {
-              chrom: location.accession,
-              chromStart,
-              chromEnd,
-              name,
-              score: 0,
-              strand,
-              thickStart: chromStart,
-              thickEnd: chromEnd,
-              itemRgb: '0',
-              blockCount: sorted.length,
-              blockSizes,
-              blockStarts,
-              ...(organism ? { organism } : {}),
-              ...(taxonomicClass ? { taxonomicClass } : {}),
-              ...(taxonomicOrder ? { taxonomicOrder } : {}),
-              geneId: geneResult.data.id,
-              ...(geneResult.data.symbol
-                ? { geneSymbol: geneResult.data.symbol }
-                : {}),
-              transcriptAccession,
-              feature: 'CDS',
-              ...(product ? { product } : {}),
-              bed: bedFields.join('\t'),
-            },
-          ];
-        },
-      );
-
-      const geneName =
-        requestedGeneName?.trim() ||
-        inferGeneName(geneResult.data.description) ||
-        geneResult.data.symbol ||
-        geneResult.data.id;
-      const taxonomicLabel = [taxonomicClass, taxonomicOrder, organism]
-        .filter((value): value is string => value !== undefined)
-        .map(toLabelPart)
-        .join('_');
-      const matchedCds = cdsFeatures.flatMap(({ feature, intervals }) => {
-        const featureData = genBankFeatureSchema.safeParse(feature);
-        if (!featureData.success) return [];
-        const qualifiers = getFeatureQualifiers(featureData.data);
-        const variant = getTranscriptVariant(qualifiers.product?.[0]);
-        const transcriptAccession =
-          qualifiers.transcript_id?.[0] ??
-          (variant ? mrnaByVariant.get(variant)?.accession : undefined);
-        const mrna = transcriptAccession
-          ? mrnaByAccession.get(transcriptAccession)
-          : variant
-            ? mrnaByVariant.get(variant)
-            : undefined;
-        if (!mrna) return [];
-        return [
-          {
-            variant,
-            transcriptAccession,
-            mrnaIntervals: mrna.intervals,
-            cdsIntervals: intervals,
-          },
-        ];
-      });
-      matchedCds.sort((left, right) => {
-        const variantRank = (variant?: string) =>
-          Number(variant?.match(/\d+/)?.[0] ?? Number.MAX_SAFE_INTEGER);
-        return (
-          variantRank(left.variant) - variantRank(right.variant) ||
-          (left.transcriptAccession ?? '').localeCompare(
-            right.transcriptAccession ?? '',
-          )
-        );
-      });
-      const transcriptNumbers = new Map<string, number>();
-      for (let index = 0; index < matchedCds.length; index += 1) {
-        const item = matchedCds[index]!;
-        const key = item.transcriptAccession ?? item.variant;
-        if (key && !transcriptNumbers.has(key)) {
-          transcriptNumbers.set(key, index + 1);
-        }
-      }
-      const lines = matchedCds.flatMap((item) => {
-        const key = item.transcriptAccession ?? item.variant;
-        const transcriptNumber = key ? transcriptNumbers.get(key) : undefined;
-        if (!transcriptNumber) return [];
-        const label = `${taxonomicLabel}_${toLabelPart(geneName)}${transcriptNumber}`;
-        const exons = item.mrnaIntervals
-          .map((interval) => ({
-            start: Math.min(interval.start, interval.end),
-            end: Math.max(interval.start, interval.end),
-          }))
-          .sort((left, right) =>
-            location.strand === 'reverse'
-              ? right.start - left.start
-              : left.start - right.start,
-          );
-        let transcriptOffset = 0;
-        const coordinates = exons.flatMap((exon) => {
-          const exonOffset = transcriptOffset;
-          transcriptOffset += exon.end - exon.start + 1;
-          return item.cdsIntervals.flatMap((cdsInterval) => {
-            const start = Math.max(exon.start, cdsInterval.start);
-            const end = Math.min(exon.end, cdsInterval.end);
-            if (start > end) return [];
-            return [
-              location.strand === 'reverse'
-                ? {
-                    start: exonOffset + exon.end - end + 1,
-                    end: exonOffset + exon.end - start + 1,
-                  }
-                : {
-                    start: exonOffset + start - exon.start + 1,
-                    end: exonOffset + end - exon.start + 1,
-                  },
-            ];
-          });
-        });
-        coordinates.sort((left, right) => left.start - right.start);
-        return coordinates.map(
-          ({ start, end }) => `${label}\t${start}\t${end}\tCDS`,
-        );
-      });
-
-      if (cdsFeatures.length > 0 && lines.length === 0) {
-        warnings.push(
-          'CDS features could not be matched to mRNA exon intervals.',
-        );
-      }
-
-      if (records.length === 0) {
-        warnings.push('No genomic CDS features were available for this gene.');
-      }
-      return success(
-        {
-          geneId: geneResult.data.id,
-          ...(geneResult.data.symbol
-            ? { geneSymbol: geneResult.data.symbol }
-            : {}),
-          ...(organism ? { organism } : {}),
-          ...(taxonomicClass ? { taxonomicClass } : {}),
-          ...(taxonomicOrder ? { taxonomicOrder } : {}),
-          records,
-          bed: records.map((record) => record.bed).join('\n'),
-          lines,
-          text: lines.join('\n'),
-        },
-        {
-          provider: 'ncbi',
-          requestId,
-          ...(warnings.length > 0 ? { warnings } : {}),
-        },
-      );
-    } catch (error) {
-      return this.toFailure(error, requestId);
-    }
+    return getGeneCdsBed(this, geneId, requestedGeneName, requestedGeneNumber);
   }
 
-  private async getGenomicFeatures(
+  async getGenomicFeatures(
     accession: string,
     start: number,
     stop: number,
     geneId: string,
+    geneSymbol?: string,
   ) {
     const xml = await this.getText('efetch.fcgi', {
       db: 'nuccore',
@@ -810,22 +498,37 @@ export class NcbiGeneDatabase extends GeneDatabase {
           : Array.isArray(intervalValue)
             ? intervalValue
             : [intervalValue];
-      const intervals = rawIntervals.flatMap((interval) => {
-        if (
-          interval.GBInterval_accession &&
-          interval.GBInterval_accession !== accession
+      const intervals = rawIntervals
+        .filter(
+          (interval) =>
+            !interval.GBInterval_accession ||
+            interval.GBInterval_accession === accession,
         )
-          return [];
-        return [
-          {
-            start: Math.min(interval.GBInterval_from, interval.GBInterval_to),
-            end: Math.max(interval.GBInterval_from, interval.GBInterval_to),
-          },
-        ];
-      });
+        .map((interval) => ({
+          start: Math.min(interval.GBInterval_from, interval.GBInterval_to),
+          end: Math.max(interval.GBInterval_from, interval.GBInterval_to),
+        }));
       const qualifiers = getFeatureQualifiers(parsedFeature.data);
-      if (!qualifiers.db_xref?.includes(`GeneID:${geneId}`)) continue;
-      features.push({ feature: rawFeature, intervals });
+      const xrefs = qualifiers.db_xref ?? [];
+      const matchesGene = xrefs.some(
+        (xref) =>
+          xref === `GeneID:${geneId}` ||
+          xref.startsWith(`GeneID:${geneId}.`) ||
+          xref.startsWith(`GeneID:${geneId};`),
+      );
+      const matchesSymbol =
+        qualifiers.gene !== undefined &&
+        qualifiers.gene.some((symbol) => {
+          const normalized = symbol.toLowerCase();
+          return (
+            normalized === geneId.toLowerCase() ||
+            (geneSymbol !== undefined &&
+              normalized === geneSymbol.toLowerCase())
+          );
+        });
+      if (matchesGene || matchesSymbol) {
+        features.push({ feature: rawFeature, intervals });
+      }
     }
     return {
       features,
@@ -835,7 +538,81 @@ export class NcbiGeneDatabase extends GeneDatabase {
     };
   }
 
-  private async getTaxonomy(taxId: number) {
+  /**
+   * ESummary omits genomicinfo for some genes (notably prokaryotic genes).
+   * The Entrez Gene XML record still contains the genomic location, so use it
+   * as a fallback before failing BED export with NOT_FOUND.
+   */
+  async resolveGeneXmlLocation(
+    geneId: string,
+  ): Promise<GeneLocation | undefined> {
+    const xml = await this.getText('efetch.fcgi', {
+      db: 'gene',
+      id: geneId,
+      retmode: 'xml',
+    });
+    let parsedXml: unknown;
+    try {
+      parsedXml = entrezGeneXmlParser.parse(xml);
+    } catch (error) {
+      throw this.invalidPayload('EFetch Gene XML', error);
+    }
+    const parsed = entrezGeneXmlSchema.safeParse(parsedXml);
+    if (!parsed.success)
+      throw this.invalidPayload('EFetch Gene XML', parsed.error);
+    const genes = parsed.data['Entrezgene-Set'].Entrezgene;
+    const gene = Array.isArray(genes) ? genes[0] : genes;
+    if (!gene) return undefined;
+    const loci = gene.Entrezgene_locus;
+    const commentaryBlocks = loci ? (Array.isArray(loci) ? loci : [loci]) : [];
+    for (const block of commentaryBlocks) {
+      const commentaries = block['Gene-commentary'];
+      const list = Array.isArray(commentaries) ? commentaries : [commentaries];
+      for (const commentary of list) {
+        if (!commentary) continue;
+        const type = geneXmlTypeValue(commentary['Gene-commentary_type']);
+        if (type !== 'genomic') continue;
+        const accessionBase = commentary['Gene-commentary_accession'];
+        if (!accessionBase) continue;
+        const version = commentary['Gene-commentary_version'];
+        const accession = version
+          ? `${accessionBase}.${version}`
+          : accessionBase;
+        const seqLoc = commentary['Gene-commentary_seqs']?.['Seq-loc'];
+        const seqLocs = Array.isArray(seqLoc) ? seqLoc : seqLoc ? [seqLoc] : [];
+        for (const loc of seqLocs) {
+          const interval = loc['Seq-loc_int']?.['Seq-interval'];
+          const intervals = Array.isArray(interval)
+            ? interval
+            : interval
+              ? [interval]
+              : [];
+          const first = intervals[0];
+          if (!first) continue;
+          const start =
+            Math.min(first['Seq-interval_from'], first['Seq-interval_to']) + 1;
+          const stop =
+            Math.max(first['Seq-interval_from'], first['Seq-interval_to']) + 1;
+          const strandValue =
+            first['Seq-interval_strand']?.['Na-strand']?.['@_value'];
+          return {
+            accession,
+            start,
+            stop,
+            strand:
+              strandValue === 'minus'
+                ? 'reverse'
+                : strandValue === 'plus'
+                  ? 'forward'
+                  : 'unknown',
+          };
+        }
+      }
+    }
+    return undefined;
+  }
+
+  async getTaxonomy(taxId: number) {
     const xml = await this.getText('efetch.fcgi', {
       db: 'taxonomy',
       id: taxId,
@@ -1096,7 +873,7 @@ export class NcbiGeneDatabase extends GeneDatabase {
     return undefined;
   }
 
-  private invalidPayload(source: string, cause: unknown): NcbiFailure {
+  invalidPayload(source: string, cause: unknown): NcbiFailure {
     const detail =
       cause instanceof z.ZodError
         ? cause.issues
@@ -1116,7 +893,7 @@ export class NcbiGeneDatabase extends GeneDatabase {
     );
   }
 
-  private toFailure(
+  toFailure(
     error: unknown,
     requestId: string,
     overrideMessage?: string,
@@ -1172,135 +949,19 @@ export class NcbiGeneDatabase extends GeneDatabase {
     );
   }
 
-  private nextRequestId() {
+  nextRequestId() {
     this.requestCounter += 1;
     return `ncbi-${this.requestCounter}`;
   }
-}
-
-function isNcbiFailure(error: unknown): error is NcbiFailure {
-  const codes: ErrorCode[] = [
-    'INVALID_INPUT',
-    'NOT_FOUND',
-    'HTTP_ERROR',
-    'RATE_LIMITED',
-    'TIMEOUT',
-    'NETWORK_ERROR',
-    'INVALID_UPSTREAM_PAYLOAD',
-    'PARTIAL_RESULT',
-    'INTERNAL_ERROR',
-  ];
-  return (
-    error instanceof Error &&
-    'code' in error &&
-    codes.includes((error as NcbiFailure).code)
-  );
 }
 
 function escapeTerm(value: string) {
   return value.replaceAll('\\', '\\\\').replaceAll('"', '\\"').trim();
 }
 
-function getFeatureQualifiers(
-  feature: z.infer<typeof genBankFeatureSchema>,
-): Record<string, string[]> {
-  const raw = feature.GBFeature_quals?.GBQualifier;
-  const qualifiers = raw === undefined ? [] : Array.isArray(raw) ? raw : [raw];
-  return qualifiers.reduce<Record<string, string[]>>((result, qualifier) => {
-    (result[qualifier.GBQualifier_name] ??= []).push(
-      qualifier.GBQualifier_value,
-    );
-    return result;
-  }, {});
-}
-
-function getTranscriptVariant(product?: string): string | undefined {
-  return product
-    ?.match(/\b(?:variant|isoform)\s+(X\d+)\b/i)?.[1]
-    ?.toUpperCase();
-}
-
-function inferGeneName(description?: string): string | undefined {
-  const match = description?.match(/\b([A-Za-z0-9]+)\s*$/);
-  return match?.[1];
-}
-
-function toLabelPart(value: string): string {
-  return value
-    .trim()
-    .replace(/[^A-Za-z0-9]+/g, '_')
-    .replace(/^_|_$/g, '');
-}
-
-function inferMoleculeType(value?: string): MoleculeType {
-  const molecule = value?.toLowerCase();
-  if (molecule === 'mrna') return 'mRNA';
-  if (molecule?.includes('rna')) return 'RNA';
-  return 'unknown';
-}
-
-function extractFeatureSequence(
-  sequence: string,
-  location: string,
+function geneXmlTypeValue(
+  value: z.infer<typeof geneXmlTypeSchema> | undefined,
 ): string | undefined {
-  const normalized = location.trim().replaceAll('<', '').replaceAll('>', '');
-  const operator = /^(complement|join|order)\(([\s\S]*)\)$/.exec(normalized);
-  if (operator) {
-    const operation = operator[1];
-    const inner = operator[2]!;
-    if (operation === 'complement') {
-      const part = extractFeatureSequence(sequence, inner);
-      return part === undefined ? undefined : reverseComplement(part);
-    }
-    const parts: string[] = [];
-    let depth = 0;
-    let partStart = 0;
-    for (let index = 0; index < inner.length; index += 1) {
-      const character = inner[index];
-      if (character === '(') depth += 1;
-      if (character === ')') depth -= 1;
-      if (character === ',' && depth === 0) {
-        parts.push(inner.slice(partStart, index));
-        partStart = index + 1;
-      }
-    }
-    parts.push(inner.slice(partStart));
-    const extracted = parts.map((part) =>
-      extractFeatureSequence(sequence, part),
-    );
-    return extracted.some((part) => part === undefined)
-      ? undefined
-      : extracted.join('');
-  }
-  const match = /^(\d+)(?:\.\.(\d+))?$/.exec(normalized);
-  if (!match) return undefined;
-  const start = Number(match[1]);
-  const stop = Number(match[2] ?? match[1]);
-  if (start < 1 || stop < start || stop > sequence.length) return undefined;
-  return sequence.slice(start - 1, stop);
-}
-
-function reverseComplement(sequence: string): string {
-  const complement: Record<string, string> = {
-    A: 'T',
-    C: 'G',
-    G: 'C',
-    T: 'A',
-    U: 'A',
-    R: 'Y',
-    Y: 'R',
-    S: 'S',
-    W: 'W',
-    K: 'M',
-    M: 'K',
-    B: 'V',
-    D: 'H',
-    H: 'D',
-    V: 'B',
-    N: 'N',
-  };
-  return [...sequence]
-    .reverse()
-    .map((base) => complement[base] ?? base)
-    .join('');
+  if (value === undefined) return undefined;
+  return typeof value === 'string' ? value : value['@_value'];
 }

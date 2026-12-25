@@ -3,7 +3,7 @@ import { z } from 'zod';
 import {
   defaultNcbiRateLimiter,
   RequestRateLimiter,
-} from './ncbi/rate-limiter.js';
+} from './provider/ncbi/rate-limiter.js';
 
 export const NCBI_EINFO_ENDPOINT =
   'https://eutils.ncbi.nlm.nih.gov/entrez/eutils/einfo.fcgi';

@@ -267,6 +267,25 @@ describe('NcbiGeneDatabase', () => {
     });
   });
 
+  it('ignores non-numeric optional exon counts instead of rejecting a gene summary', async () => {
+    const summaryWithUnknownExonCount = structuredClone(geneSummary);
+    summaryWithUnknownExonCount.result['7157']!.genomicinfo![0]!.exoncount =
+      'unknown' as never;
+    const { database } = makeDatabase(() => summaryWithUnknownExonCount);
+
+    const result = await database.getGeneInfo('7157');
+    expect(result).toMatchObject({
+      ok: true,
+      data: {
+        id: '7157',
+        genomicLocations: [{ accession: 'NC_000017.11' }],
+      },
+    });
+    if (result.ok) {
+      expect(result.data.genomicLocations[0]?.exonCount).toBeUndefined();
+    }
+  });
+
   it('retrieves parsed genomic FASTA using one-based EFetch range and strand', async () => {
     const { database, requests } = makeDatabase((url) => {
       if (url.endsWith('/esummary.fcgi')) return geneSummary;
@@ -394,10 +413,615 @@ describe('NcbiGeneDatabase', () => {
         lines: [
           'Actinopteri_Ophidiiformes_Genypterus_blacodes_YjmC1\t1\t10\tCDS',
           'Actinopteri_Ophidiiformes_Genypterus_blacodes_YjmC1\t11\t20\tCDS',
+          'Actinopteri_Ophidiiformes_Genypterus_blacodes_YjmC1\t21\t40\tCDS',
+          'Actinopteri_Ophidiiformes_Genypterus_blacodes_YjmC1\t41\t50\tCDS',
+          'Actinopteri_Ophidiiformes_Genypterus_blacodes_YjmC1\t51\t19070\tCDS',
         ],
-        text: 'Actinopteri_Ophidiiformes_Genypterus_blacodes_YjmC1\t1\t10\tCDS\nActinopteri_Ophidiiformes_Genypterus_blacodes_YjmC1\t11\t20\tCDS',
       },
     });
+  });
+
+  it('exports gene-range CDS segments for Genypterus blacodes YjmC', async () => {
+    const summary = {
+      header: { type: 'esummary' },
+      result: {
+        uids: ['142991958'],
+        '142991958': {
+          uid: '142991958',
+          name: 'LOC142991958',
+          description: 'putative oxidoreductase YjmC',
+          organism: {
+            scientificname: 'Genypterus blacodes',
+            taxid: 154954,
+          },
+          genomicinfo: [
+            {
+              chraccver: 'NW_027466834.1',
+              chrstart: 10431879,
+              chrstop: 10437886,
+              exoncount: 11,
+            },
+          ],
+        },
+      },
+    };
+    const taxonomy = `<TaxaSet><Taxon><TaxId>154954</TaxId>
+      <ScientificName>Genypterus blacodes</ScientificName>
+      <LineageEx>
+        <Taxon><ScientificName>Actinopteri</ScientificName><Rank>class</Rank></Taxon>
+        <Taxon><ScientificName>Ophidiiformes</ScientificName><Rank>order</Rank></Taxon>
+      </LineageEx>
+    </Taxon></TaxaSet>`;
+    const intervals = (ranges: Array<[number, number]>) =>
+      `<GBFeature_intervals>${ranges
+        .map(
+          ([from, to]) =>
+            `<GBInterval><GBInterval_from>${from}</GBInterval_from><GBInterval_to>${to}</GBInterval_to><GBInterval_accession>NW_027466834.1</GBInterval_accession></GBInterval>`,
+        )
+        .join('')}</GBFeature_intervals>`;
+    const qualifiers = (entries: Record<string, string>) =>
+      `<GBFeature_quals>${Object.entries(entries)
+        .map(
+          ([name, value]) =>
+            `<GBQualifier><GBQualifier_name>${name}</GBQualifier_name><GBQualifier_value>${value}</GBQualifier_value></GBQualifier>`,
+        )
+        .join('')}</GBFeature_quals>`;
+    const feature = (
+      key: 'mRNA' | 'CDS',
+      ranges: Array<[number, number]>,
+      entries: Record<string, string>,
+    ) =>
+      `<GBFeature><GBFeature_key>${key}</GBFeature_key>${intervals(ranges)}${qualifiers(entries)}</GBFeature>`;
+    const mrnaX2: Array<[number, number]> = [
+      [1, 153],
+      [2842, 2990],
+      [3088, 3276],
+      [3631, 3692],
+      [3830, 3883],
+      [4073, 4171],
+      [4305, 4440],
+      [4571, 4689],
+      [4865, 4960],
+      [5358, 5468],
+      [5563, 6008],
+    ];
+    const cdsX2: Array<[number, number]> = [
+      [146, 153],
+      [2842, 2990],
+      [3088, 3276],
+      [3631, 3692],
+      [3830, 3883],
+      [4073, 4171],
+      [4305, 4440],
+      [4571, 4689],
+      [4865, 4960],
+      [5358, 5468],
+      [5563, 5628],
+    ];
+    const mrnaX1: Array<[number, number]> = [
+      [2816, 2990],
+      [3088, 3276],
+      [3631, 3692],
+      [3830, 3883],
+      [4073, 4171],
+      [4305, 4440],
+      [4571, 4689],
+      [4865, 4960],
+      [5358, 5468],
+      [5563, 6008],
+    ];
+    const cdsX1: Array<[number, number]> = [
+      [2831, 2990],
+      [3088, 3276],
+      [3631, 3692],
+      [3830, 3883],
+      [4073, 4171],
+      [4305, 4440],
+      [4571, 4689],
+      [4865, 4960],
+      [5358, 5468],
+      [5563, 5628],
+    ];
+    const genomicRecord = `<?xml version="1.0"?><GBSet><GBSeq>
+      <GBSeq_locus>NW_027466834</GBSeq_locus><GBSeq_length>6008</GBSeq_length>
+      <GBSeq_moltype>DNA</GBSeq_moltype>
+      <GBSeq_definition>Genypterus blacodes chromosome</GBSeq_definition>
+      <GBSeq_accession-version>NW_027466834.1</GBSeq_accession-version>
+      <GBSeq_sequence>${'A'.repeat(6008)}</GBSeq_sequence>
+      <GBSeq_feature-table>
+        ${feature('mRNA', mrnaX2, {
+          gene: 'LOC142991958',
+          product: 'putative oxidoreductase YjmC, transcript variant X2',
+          transcript_id: 'XM_076142168.1',
+          db_xref: 'GeneID:142991958',
+        })}
+        ${feature('CDS', cdsX2, {
+          gene: 'LOC142991958',
+          product: 'putative oxidoreductase YjmC isoform X2',
+          protein_id: 'XP_075998283.1',
+          db_xref: 'GeneID:142991958',
+        })}
+        ${feature('mRNA', mrnaX1, {
+          gene: 'LOC142991958',
+          product: 'putative oxidoreductase YjmC, transcript variant X1',
+          transcript_id: 'XM_076142167.1',
+          db_xref: 'GeneID:142991958',
+        })}
+        ${feature('CDS', cdsX1, {
+          gene: 'LOC142991958',
+          product: 'putative oxidoreductase YjmC isoform X1',
+          protein_id: 'XP_075998282.1',
+          db_xref: 'GeneID:142991958',
+        })}
+      </GBSeq_feature-table>
+    </GBSeq></GBSet>`;
+    const { database } = makeDatabase((_url, params) => {
+      if (params.get('db') === 'gene') return summary;
+      if (params.get('db') === 'taxonomy') return taxonomy;
+      return genomicRecord;
+    });
+
+    const result = await database.getGeneCdsBed('142991958', 'YjmC');
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(
+      result.data.records.map((record) => record.transcriptAccession),
+    ).toEqual(['XM_076142168.1', 'XM_076142167.1']);
+    const segments: Array<[number, number]> = [
+      [1, 145],
+      [146, 153],
+      [154, 2841],
+      [2842, 2990],
+      [2991, 3087],
+      [3088, 3276],
+      [3277, 3630],
+      [3631, 3692],
+      [3693, 3829],
+      [3830, 3883],
+      [3884, 4072],
+      [4073, 4171],
+      [4172, 4304],
+      [4305, 4440],
+      [4441, 4570],
+      [4571, 4689],
+      [4690, 4864],
+      [4865, 4960],
+      [4961, 5357],
+      [5358, 5468],
+      [5469, 5562],
+      [5563, 5628],
+      [5629, 6008],
+    ];
+    expect(result.data.lines).toEqual(
+      segments.map(
+        ([start, end]) =>
+          `Actinopteri_Ophidiiformes_Genypterus_blacodes_YjmC1\t${start}\t${end}\tCDS`,
+      ),
+    );
+    expect(result.metadata.warnings).toBeUndefined();
+
+    const numbered = await database.getGeneCdsBed('142991958', 'YjmC', 2);
+    expect(numbered.ok).toBe(true);
+    if (!numbered.ok) return;
+    expect(numbered.data.lines[0]).toBe(
+      'Actinopteri_Ophidiiformes_Genypterus_blacodes_YjmC2\t1\t145\tCDS',
+    );
+
+    const invalidNumber = await database.getGeneCdsBed('142991958', 'YjmC', 0);
+    expect(invalidNumber).toMatchObject({
+      ok: false,
+      error: { code: 'INVALID_INPUT' },
+    });
+  });
+
+  it('prefers a joined target mRNA when earlier target and neighboring mRNAs lack join', async () => {
+    const summary = {
+      header: { type: 'esummary' },
+      result: {
+        uids: ['117559396'],
+        '117559396': {
+          uid: '117559396',
+          name: 'LOC117559396',
+          description: 'uncharacterized oxidoreductase YjmC-like',
+          organism: {
+            scientificname: 'Gymnodraco acuticeps',
+            taxid: 8218,
+          },
+          genomicinfo: [
+            {
+              chraccver: 'NW_022991003.1',
+              chrstart: 1998208,
+              chrstop: 2018892,
+              exoncount: 11,
+            },
+          ],
+        },
+      },
+    };
+    const taxonomy = `<TaxaSet><Taxon><TaxId>8218</TaxId>
+      <LineageEx>
+        <Taxon><ScientificName>Actinopteri</ScientificName><Rank>class</Rank></Taxon>
+        <Taxon><ScientificName>Perciformes</ScientificName><Rank>order</Rank></Taxon>
+      </LineageEx>
+    </Taxon></TaxaSet>`;
+    const intervals = (ranges: Array<[number, number]>) =>
+      `<GBFeature_intervals>${ranges
+        .map(
+          ([from, to]) =>
+            `<GBInterval><GBInterval_from>${from}</GBInterval_from><GBInterval_to>${to}</GBInterval_to><GBInterval_accession>NW_022991003.1</GBInterval_accession></GBInterval>`,
+        )
+        .join('')}</GBFeature_intervals>`;
+    const qualifiers = (entries: Record<string, string>) =>
+      `<GBFeature_quals>${Object.entries(entries)
+        .map(
+          ([name, value]) =>
+            `<GBQualifier><GBQualifier_name>${name}</GBQualifier_name><GBQualifier_value>${value}</GBQualifier_value></GBQualifier>`,
+        )
+        .join('')}</GBFeature_quals>`;
+    const feature = (
+      key: 'mRNA' | 'CDS',
+      ranges: Array<[number, number]>,
+      entries: Record<string, string>,
+    ) =>
+      `<GBFeature><GBFeature_key>${key}</GBFeature_key>${intervals(ranges)}${qualifiers(entries)}</GBFeature>`;
+    const joinedIntervals: Array<[number, number]> = [
+      [1, 247],
+      [6819, 6967],
+      [19938, 20685],
+    ];
+    const joinedCdsIntervals: Array<[number, number]> = [
+      [240, 247],
+      [6819, 6967],
+      [19938, 20003],
+    ];
+    const genomicRecord = `<?xml version="1.0"?><GBSet><GBSeq>
+      <GBSeq_locus>NW_022991003</GBSeq_locus><GBSeq_length>20685</GBSeq_length>
+      <GBSeq_moltype>DNA</GBSeq_moltype>
+      <GBSeq_definition>Gymnodraco acuticeps chromosome</GBSeq_definition>
+      <GBSeq_accession-version>NW_022991003.1</GBSeq_accession-version>
+      <GBSeq_sequence>${'A'.repeat(20685)}</GBSeq_sequence>
+      <GBSeq_feature-table>
+        ${feature('mRNA', [[1, 278]], {
+          gene: 'LOC117559397',
+          transcript_id: 'XM_NEIGHBOR.1',
+          db_xref: 'GeneID:117559397',
+        })}
+        ${feature('CDS', [[1, 74]], {
+          gene: 'LOC117559397',
+          transcript_id: 'XM_NEIGHBOR.1',
+          db_xref: 'GeneID:117559397',
+        })}
+        ${feature('mRNA', [[1, 150]], {
+          gene: 'LOC117559396',
+          transcript_id: 'XM_SHORT.1',
+          db_xref: 'GeneID:117559396',
+        })}
+        ${feature('CDS', [[1, 100]], {
+          gene: 'LOC117559396',
+          transcript_id: 'XM_SHORT.1',
+          db_xref: 'GeneID:117559396',
+        })}
+        ${feature('mRNA', joinedIntervals, {
+          gene: 'LOC117559396',
+          transcript_id: 'XM_034236154.1',
+          product: 'uncharacterized oxidoreductase YjmC-like',
+          db_xref: 'GeneID:117559396',
+        })}
+        ${feature('CDS', joinedCdsIntervals, {
+          gene: 'LOC117559396',
+          transcript_id: 'XM_034236154.1',
+          db_xref: 'GeneID:117559396',
+        })}
+      </GBSeq_feature-table>
+    </GBSeq></GBSet>`;
+    const { database } = makeDatabase((_url, params) => {
+      if (params.get('db') === 'gene') return summary;
+      if (params.get('db') === 'taxonomy') return taxonomy;
+      return genomicRecord;
+    });
+
+    const result = await database.getGeneCdsBed('117559396', 'YjmC');
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(
+      result.data.records.map((record) => record.transcriptAccession),
+    ).toEqual(['XM_SHORT.1', 'XM_034236154.1']);
+    expect(result.data.lines).toEqual([
+      'Actinopteri_Perciformes_Gymnodraco_acuticeps_YjmC1\t1\t239\tCDS',
+      'Actinopteri_Perciformes_Gymnodraco_acuticeps_YjmC1\t240\t247\tCDS',
+      'Actinopteri_Perciformes_Gymnodraco_acuticeps_YjmC1\t248\t6818\tCDS',
+      'Actinopteri_Perciformes_Gymnodraco_acuticeps_YjmC1\t6819\t6967\tCDS',
+      'Actinopteri_Perciformes_Gymnodraco_acuticeps_YjmC1\t6968\t19937\tCDS',
+      'Actinopteri_Perciformes_Gymnodraco_acuticeps_YjmC1\t19938\t20003\tCDS',
+      'Actinopteri_Perciformes_Gymnodraco_acuticeps_YjmC1\t20004\t20685\tCDS',
+    ]);
+  });
+
+  it('matches CDS and mRNA annotations by product when CDS spans only a subset', async () => {
+    const organismSummary = structuredClone(geneSummary);
+    organismSummary.result['7157']!.organism = {
+      scientificname: 'Homo sapiens',
+      taxid: 9606,
+    };
+    const genomicRecord = `<?xml version="1.0"?><GBSet><GBSeq>
+      <GBSeq_locus>NC_TEST</GBSeq_locus><GBSeq_length>100</GBSeq_length>
+      <GBSeq_definition>Homo sapiens example scaffold</GBSeq_definition>
+      <GBSeq_accession-version>NC_000017.11</GBSeq_accession-version>
+      <GBSeq_feature-table>
+        <GBFeature><GBFeature_key>mRNA</GBFeature_key>
+          <GBFeature_intervals><GBInterval><GBInterval_from>11</GBInterval_from><GBInterval_to>20</GBInterval_to></GBInterval></GBFeature_intervals>
+          <GBFeature_quals><GBQualifier><GBQualifier_name>db_xref</GBQualifier_name><GBQualifier_value>GeneID:7157</GBQualifier_value></GBQualifier><GBQualifier><GBQualifier_name>transcript_id</GBQualifier_name><GBQualifier_value>XM_MATCH.1</GBQualifier_value></GBQualifier><GBQualifier><GBQualifier_name>product</GBQualifier_name><GBQualifier_value>example protein</GBQualifier_value></GBQualifier></GBFeature_quals>
+        </GBFeature>
+        <GBFeature><GBFeature_key>CDS</GBFeature_key>
+          <GBFeature_intervals><GBInterval><GBInterval_from>11</GBInterval_from><GBInterval_to>20</GBInterval_to></GBInterval></GBFeature_intervals>
+          <GBFeature_quals><GBQualifier><GBQualifier_name>db_xref</GBQualifier_name><GBQualifier_value>GeneID:7157</GBQualifier_value></GBQualifier><GBQualifier><GBQualifier_name>product</GBQualifier_name><GBQualifier_value>example protein</GBQualifier_value></GBQualifier></GBFeature_quals>
+        </GBFeature>
+      </GBSeq_feature-table></GBSeq></GBSet>`;
+    const { database } = makeDatabase((_url, params) => {
+      if (params.get('db') === 'gene') return organismSummary;
+      if (params.get('db') === 'taxonomy') {
+        return `<TaxaSet><Taxon><TaxId>9606</TaxId><LineageEx>
+          <Taxon><ScientificName>Mammalia</ScientificName><Rank>class</Rank></Taxon>
+          <Taxon><ScientificName>Primates</ScientificName><Rank>order</Rank></Taxon>
+        </LineageEx></Taxon></TaxaSet>`;
+      }
+      return genomicRecord;
+    });
+
+    const result = await database.getGeneCdsBed('7157', 'TP53');
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.data.records[0]).toMatchObject({
+      transcriptAccession: 'XM_MATCH.1',
+    });
+    // The feature boundary 11..20 splits the 19070 bp gene range into
+    // one-based inclusive segments.
+    expect(result.data.lines).toEqual([
+      'Mammalia_Primates_Homo_sapiens_TP531\t1\t10\tCDS',
+      'Mammalia_Primates_Homo_sapiens_TP531\t11\t20\tCDS',
+      'Mammalia_Primates_Homo_sapiens_TP531\t21\t19070\tCDS',
+    ]);
+  });
+
+  it('preserves CDS rows and reports taxonomy lookup failures as warnings', async () => {
+    const { database } = makeDatabase((_url, params) => {
+      if (params.get('db') === 'gene') return geneSummary;
+      if (params.get('db') === 'taxonomy') {
+        throw new AxiosError(
+          'taxonomy unavailable',
+          'ERR_BAD_RESPONSE',
+          undefined,
+          undefined,
+          {
+            status: 503,
+            statusText: 'Unavailable',
+            headers: {},
+            config: {} as never,
+            data: '',
+          },
+        );
+      }
+      return `<?xml version="1.0"?><GBSet><GBSeq>
+        <GBSeq_locus>NC_TEST</GBSeq_locus><GBSeq_length>100</GBSeq_length>
+        <GBSeq_definition>Homo sapiens example scaffold</GBSeq_definition>
+        <GBSeq_accession-version>NC_000017.11</GBSeq_accession-version>
+        <GBSeq_feature-table>
+          <GBFeature><GBFeature_key>mRNA</GBFeature_key>
+            <GBFeature_intervals><GBInterval><GBInterval_from>11</GBInterval_from><GBInterval_to>20</GBInterval_to></GBInterval></GBFeature_intervals>
+            <GBFeature_quals><GBQualifier><GBQualifier_name>transcript_id</GBQualifier_name><GBQualifier_value>NM_TEST.1</GBQualifier_value></GBQualifier><GBQualifier><GBQualifier_name>db_xref</GBQualifier_name><GBQualifier_value>GeneID:7157</GBQualifier_value></GBQualifier></GBFeature_quals>
+          </GBFeature>
+          <GBFeature><GBFeature_key>CDS</GBFeature_key>
+            <GBFeature_intervals><GBInterval><GBInterval_from>11</GBInterval_from><GBInterval_to>20</GBInterval_to></GBInterval></GBFeature_intervals>
+            <GBFeature_quals><GBQualifier><GBQualifier_name>transcript_id</GBQualifier_name><GBQualifier_value>NM_TEST.1</GBQualifier_value></GBQualifier><GBQualifier><GBQualifier_name>db_xref</GBQualifier_name><GBQualifier_value>GeneID:7157</GBQualifier_value></GBQualifier></GBFeature_quals>
+          </GBFeature>
+        </GBSeq_feature-table></GBSeq></GBSet>`;
+    });
+
+    const result = await database.getGeneCdsBed('7157', 'TP53');
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.data.records[0]).toMatchObject({ feature: 'CDS' });
+    expect(result.data.lines).toEqual([
+      'Homo_sapiens_TP531\t1\t10\tCDS',
+      'Homo_sapiens_TP531\t11\t20\tCDS',
+      'Homo_sapiens_TP531\t21\t19070\tCDS',
+    ]);
+    expect(result.metadata.warnings?.[0]).toContain(
+      'taxonomy lookup failed (HTTP_ERROR)',
+    );
+  });
+
+  it('uses Entrez Gene XML location and CDS-only annotations for prokaryotic genes', async () => {
+    const summary = {
+      header: { type: 'esummary' },
+      result: {
+        uids: ['97617204'],
+        '97617204': {
+          uid: '97617204',
+          name: 'comC',
+          description: 'L-sulfolactate dehydrogenase',
+          organism: {
+            scientificname: 'Methanobrevibacter acididurans',
+            taxid: 120963,
+          },
+          genomicinfo: [],
+        },
+      },
+    };
+    const geneXml = `<?xml version="1.0"?><Entrezgene-Set><Entrezgene>
+      <Entrezgene_type value="protein-coding">6</Entrezgene_type>
+      <Entrezgene_locus><Gene-commentary>
+        <Gene-commentary_type value="genomic">1</Gene-commentary_type>
+        <Gene-commentary_accession>NZ_CP166991</Gene-commentary_accession>
+        <Gene-commentary_version>1</Gene-commentary_version>
+        <Gene-commentary_seqs><Seq-loc><Seq-loc_int><Seq-interval>
+          <Seq-interval_from>170993</Seq-interval_from>
+          <Seq-interval_to>172015</Seq-interval_to>
+          <Seq-interval_strand><Na-strand value="minus"/></Seq-interval_strand>
+        </Seq-interval></Seq-loc_int></Seq-loc></Gene-commentary_seqs>
+      </Gene-commentary></Entrezgene_locus>
+    </Entrezgene></Entrezgene-Set>`;
+    const taxonomy = `<?xml version="1.0"?><TaxaSet><Taxon>
+      <TaxId>120963</TaxId><ScientificName>Methanobrevibacter acididurans</ScientificName>
+      <LineageEx>
+        <Taxon><ScientificName>Methanobacteria</ScientificName><Rank>class</Rank></Taxon>
+        <Taxon><ScientificName>Methanobacteriales</ScientificName><Rank>order</Rank></Taxon>
+      </LineageEx>
+    </Taxon></TaxaSet>`;
+    const genomicRecord = `<?xml version="1.0"?><GBSet><GBSeq>
+      <GBSeq_locus>NZ_CP166991</GBSeq_locus><GBSeq_length>1023</GBSeq_length>
+      <GBSeq_moltype>DNA</GBSeq_moltype>
+      <GBSeq_definition>Methanobrevibacter acididurans chromosome</GBSeq_definition>
+      <GBSeq_accession-version>NZ_CP166991.1</GBSeq_accession-version>
+      <GBSeq_sequence>${'A'.repeat(1023)}</GBSeq_sequence>
+      <GBSeq_feature-table>
+        <GBFeature><GBFeature_key>gene</GBFeature_key>
+          <GBFeature_location>complement(1..1023)</GBFeature_location>
+          <GBFeature_quals>
+            <GBQualifier><GBQualifier_name>gene</GBQualifier_name><GBQualifier_value>comC</GBQualifier_value></GBQualifier>
+            <GBQualifier><GBQualifier_name>db_xref</GBQualifier_name><GBQualifier_value>GeneID:97617204</GBQualifier_value></GBQualifier>
+          </GBFeature_quals>
+        </GBFeature>
+        <GBFeature><GBFeature_key>CDS</GBFeature_key>
+          <GBFeature_location>complement(1..1023)</GBFeature_location>
+          <GBFeature_intervals><GBInterval>
+            <GBInterval_from>1</GBInterval_from><GBInterval_to>1023</GBInterval_to>
+            <GBInterval_accession>NZ_CP166991.1</GBInterval_accession>
+          </GBInterval></GBFeature_intervals>
+          <GBFeature_quals>
+            <GBQualifier><GBQualifier_name>gene</GBQualifier_name><GBQualifier_value>comC</GBQualifier_value></GBQualifier>
+            <GBQualifier><GBQualifier_name>product</GBQualifier_name><GBQualifier_value>L-sulfolactate dehydrogenase</GBQualifier_value></GBQualifier>
+            <GBQualifier><GBQualifier_name>protein_id</GBQualifier_name><GBQualifier_value>WP_409198425.1</GBQualifier_value></GBQualifier>
+            <GBQualifier><GBQualifier_name>db_xref</GBQualifier_name><GBQualifier_value>GeneID:97617204</GBQualifier_value></GBQualifier>
+          </GBFeature_quals>
+        </GBFeature>
+      </GBSeq_feature-table>
+    </GBSeq></GBSet>`;
+    const { database, requests } = makeDatabase((_url, params) => {
+      if (params.get('db') === 'gene') {
+        return params.get('retmode') === 'xml' ? geneXml : summary;
+      }
+      if (params.get('db') === 'taxonomy') return taxonomy;
+      return genomicRecord;
+    });
+
+    const result = await database.getGeneCdsBed('97617204', 'ComC');
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.data.records).toEqual([
+      expect.objectContaining({
+        chrom: 'NZ_CP166991.1',
+        chromStart: 170993,
+        chromEnd: 172016,
+        strand: '-',
+        blockCount: 1,
+        blockSizes: [1023],
+        blockStarts: [0],
+        transcriptAccession: 'WP_409198425.1',
+      }),
+    ]);
+    expect(result.data.lines).toEqual([
+      'Methanobacteria_Methanobacteriales_Methanobrevibacter_acididurans_ComC1\t1\t1023\tCDS',
+    ]);
+    expect(result.metadata.warnings).toBeUndefined();
+    expect(
+      requests.some(
+        ({ params }) =>
+          params.get('db') === 'gene' && params.get('retmode') === 'xml',
+      ),
+    ).toBe(true);
+  });
+
+  it('matches a CDS to its containing mRNA when transcript IDs and products differ', async () => {
+    const taxonomy = `<TaxaSet><Taxon><TaxId>9606</TaxId><LineageEx>
+      <Taxon><ScientificName>Mammalia</ScientificName><Rank>class</Rank></Taxon>
+      <Taxon><ScientificName>Primates</ScientificName><Rank>order</Rank></Taxon>
+    </LineageEx></Taxon></TaxaSet>`;
+    const genomicRecord = `<?xml version="1.0"?><GBSet><GBSeq>
+      <GBSeq_locus>NC_TEST</GBSeq_locus><GBSeq_length>100</GBSeq_length>
+      <GBSeq_definition>Homo sapiens example scaffold</GBSeq_definition>
+      <GBSeq_accession-version>NC_000017.11</GBSeq_accession-version>
+      <GBSeq_sequence>${'A'.repeat(100)}</GBSeq_sequence>
+      <GBSeq_feature-table>
+        <GBFeature><GBFeature_key>mRNA</GBFeature_key>
+          <GBFeature_intervals>
+            <GBInterval><GBInterval_from>11</GBInterval_from><GBInterval_to>20</GBInterval_to></GBInterval>
+            <GBInterval><GBInterval_from>41</GBInterval_from><GBInterval_to>50</GBInterval_to></GBInterval>
+          </GBFeature_intervals>
+          <GBFeature_quals>
+            <GBQualifier><GBQualifier_name>product</GBQualifier_name><GBQualifier_value>uncharacterized oxidoreductase YjmC-like</GBQualifier_value></GBQualifier>
+            <GBQualifier><GBQualifier_name>db_xref</GBQualifier_name><GBQualifier_value>GeneID:7157</GBQualifier_value></GBQualifier>
+          </GBFeature_quals>
+        </GBFeature>
+        <GBFeature><GBFeature_key>CDS</GBFeature_key>
+          <GBFeature_intervals>
+            <GBInterval><GBInterval_from>15</GBInterval_from><GBInterval_to>20</GBInterval_to></GBInterval>
+            <GBInterval><GBInterval_from>41</GBInterval_from><GBInterval_to>45</GBInterval_to></GBInterval>
+          </GBFeature_intervals>
+          <GBFeature_quals>
+            <GBQualifier><GBQualifier_name>product</GBQualifier_name><GBQualifier_value>LOW QUALITY PROTEIN: different product</GBQualifier_value></GBQualifier>
+            <GBQualifier><GBQualifier_name>db_xref</GBQualifier_name><GBQualifier_value>GeneID:7157</GBQualifier_value></GBQualifier>
+          </GBFeature_quals>
+        </GBFeature>
+      </GBSeq_feature-table>
+    </GBSeq></GBSet>`;
+    const { database } = makeDatabase((_url, params) => {
+      if (params.get('db') === 'gene') return geneSummary;
+      if (params.get('db') === 'taxonomy') return taxonomy;
+      return genomicRecord;
+    });
+
+    const result = await database.getGeneCdsBed('7157', 'YjmC');
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.data.records).toHaveLength(1);
+    expect(result.data.lines).toEqual([
+      'Mammalia_Primates_Homo_sapiens_YjmC1\t1\t10\tCDS',
+      'Mammalia_Primates_Homo_sapiens_YjmC1\t11\t14\tCDS',
+      'Mammalia_Primates_Homo_sapiens_YjmC1\t15\t20\tCDS',
+      'Mammalia_Primates_Homo_sapiens_YjmC1\t21\t40\tCDS',
+      'Mammalia_Primates_Homo_sapiens_YjmC1\t41\t45\tCDS',
+      'Mammalia_Primates_Homo_sapiens_YjmC1\t46\t50\tCDS',
+      'Mammalia_Primates_Homo_sapiens_YjmC1\t51\t19070\tCDS',
+    ]);
+  });
+
+  it('reports when a genomic region has no matching mRNA or CDS features', async () => {
+    const genomicRecord = `<?xml version="1.0"?><GBSet><GBSeq>
+      <GBSeq_locus>NW_TEST</GBSeq_locus><GBSeq_length>100</GBSeq_length>
+      <GBSeq_definition>Homo sapiens example scaffold</GBSeq_definition>
+      <GBSeq_accession-version>NC_000017.11</GBSeq_accession-version>
+      <GBSeq_sequence>${'A'.repeat(100)}</GBSeq_sequence>
+      <GBSeq_feature-table>
+        <GBFeature><GBFeature_key>gene</GBFeature_key>
+          <GBFeature_intervals><GBInterval>
+            <GBInterval_from>11</GBInterval_from><GBInterval_to>20</GBInterval_to>
+          </GBInterval></GBFeature_intervals>
+          <GBFeature_quals>
+            <GBQualifier><GBQualifier_name>db_xref</GBQualifier_name><GBQualifier_value>GeneID:7157</GBQualifier_value></GBQualifier>
+          </GBFeature_quals>
+        </GBFeature>
+      </GBSeq_feature-table>
+    </GBSeq></GBSet>`;
+    const { database } = makeDatabase((_url, params) => {
+      if (params.get('db') === 'gene') return geneSummary;
+      if (params.get('db') === 'taxonomy') {
+        return `<TaxaSet><Taxon><TaxId>9606</TaxId><LineageEx>
+          <Taxon><ScientificName>Mammalia</ScientificName><Rank>class</Rank></Taxon>
+          <Taxon><ScientificName>Primates</ScientificName><Rank>order</Rank></Taxon>
+        </LineageEx></Taxon></TaxaSet>`;
+      }
+      return genomicRecord;
+    });
+
+    const result = await database.getGeneCdsBed('7157', 'TP53');
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.data.records).toEqual([]);
+    expect(result.data.lines).toEqual([]);
+    expect(result.metadata.warnings).toContain(
+      'No matching genomic mRNA or CDS features were available for this gene.',
+    );
   });
 
   it('normalizes reverse-strand intervals and does not duplicate repeated CDS annotations', async () => {
@@ -462,16 +1086,23 @@ describe('NcbiGeneDatabase', () => {
     });
 
     const result = await database.getGeneCdsBed('7157', 'YjmC');
-    expect(result).toMatchObject({
-      ok: true,
-      data: {
-        lines: [
-          'Actinopteri_Siluriformes_Hemibagrus_wyckioides_YjmC1\t6\t15\tCDS',
-          'Actinopteri_Siluriformes_Hemibagrus_wyckioides_YjmC1\t26\t35\tCDS',
-          'Actinopteri_Siluriformes_Hemibagrus_wyckioides_YjmC1\t46\t55\tCDS',
-        ],
-      },
-    });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.data.records).toHaveLength(1);
+    expect(result.data.lines).toEqual([
+      'Actinopteri_Siluriformes_Hemibagrus_wyckioides_YjmC1\t1\t5\tCDS',
+      'Actinopteri_Siluriformes_Hemibagrus_wyckioides_YjmC1\t6\t15\tCDS',
+      'Actinopteri_Siluriformes_Hemibagrus_wyckioides_YjmC1\t16\t20\tCDS',
+      'Actinopteri_Siluriformes_Hemibagrus_wyckioides_YjmC1\t21\t40\tCDS',
+      'Actinopteri_Siluriformes_Hemibagrus_wyckioides_YjmC1\t41\t45\tCDS',
+      'Actinopteri_Siluriformes_Hemibagrus_wyckioides_YjmC1\t46\t55\tCDS',
+      'Actinopteri_Siluriformes_Hemibagrus_wyckioides_YjmC1\t56\t60\tCDS',
+      'Actinopteri_Siluriformes_Hemibagrus_wyckioides_YjmC1\t61\t80\tCDS',
+      'Actinopteri_Siluriformes_Hemibagrus_wyckioides_YjmC1\t81\t85\tCDS',
+      'Actinopteri_Siluriformes_Hemibagrus_wyckioides_YjmC1\t86\t95\tCDS',
+      'Actinopteri_Siluriformes_Hemibagrus_wyckioides_YjmC1\t96\t100\tCDS',
+      'Actinopteri_Siluriformes_Hemibagrus_wyckioides_YjmC1\t101\t14591\tCDS',
+    ]);
   });
 
   it('returns safe partial success when one transcript record cannot be retrieved', async () => {

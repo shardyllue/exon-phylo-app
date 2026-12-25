@@ -1,0 +1,18 @@
+{
+  "name": "@exon-phylo/bed-to-word-example",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@exon-phylo/api": "workspace:^",
+    "docx": "^9.19.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "tsx": "^4.23.16",
+    "typescript": "~5.9.3"
+  },
+  "scripts": {
+    "start": "tsx BedtoWord/bed-to-word.ts",
+    "typecheck": "tsc --noEmit"
+  }
+}

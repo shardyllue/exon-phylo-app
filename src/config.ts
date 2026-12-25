@@ -1,20 +1,6 @@
-export interface NcbiConfig {
-  baseUrl?: string;
-  timeoutMs?: number;
-  tool?: string;
-  email?: string;
-  apiKey?: string;
-  requestsPerSecond?: number;
-  defaultSearchLimit?: number;
-  maxSearchLimit?: number;
-  /** Optional caller-supplied delay implementation for deterministic tests. */
-  scheduler?: RateLimitScheduler;
-  now?: () => number;
-}
+import type { NcbiConfig } from './types/index.js';
 
-export interface RateLimitScheduler {
-  sleep(milliseconds: number): Promise<void>;
-}
+export type { NcbiConfig, RateLimitScheduler } from './types/index.js';
 
 export const DEFAULT_NCBI_CONFIG: Required<
   Pick<

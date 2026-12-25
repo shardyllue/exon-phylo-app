@@ -1,39 +1,6 @@
-export type ErrorCode =
-  | 'INVALID_INPUT'
-  | 'NOT_FOUND'
-  | 'HTTP_ERROR'
-  | 'RATE_LIMITED'
-  | 'TIMEOUT'
-  | 'NETWORK_ERROR'
-  | 'INVALID_UPSTREAM_PAYLOAD'
-  | 'PARTIAL_RESULT'
-  | 'INTERNAL_ERROR';
+import type { ApiResult, ErrorCode, ResultMetadata } from '../types/index.js';
 
-export interface ResultMetadata {
-  provider: string;
-  requestId: string;
-  warnings?: string[];
-  pagination?: {
-    offset: number;
-    limit: number;
-    total: number;
-    hasMore: boolean;
-  };
-}
-
-export type ApiResult<T> =
-  | { ok: true; data: T; metadata: ResultMetadata }
-  | {
-      ok: false;
-      error: {
-        code: ErrorCode;
-        message: string;
-        requestId: string;
-        provider: string;
-        status?: number;
-        retryAfterMs?: number;
-      };
-    };
+export type { ApiResult, ErrorCode, ResultMetadata } from '../types/index.js';
 
 export function success<T>(data: T, metadata: ResultMetadata): ApiResult<T> {
   return { ok: true, data, metadata };
