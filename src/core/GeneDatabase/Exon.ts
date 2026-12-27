@@ -28,8 +28,19 @@ export abstract class Exon {
     return this.geneDatabase.getGeneInfo(geneId);
   }
 
-  getGeneFasta(geneId: string): Promise<ApiResult<SequenceRecord>> {
-    return this.geneDatabase.getGeneFasta(geneId);
+  getGeneFasta(
+    geneId: string,
+    subscribe?: boolean,
+  ): Promise<ApiResult<SequenceRecord>>;
+  getGeneFasta(
+    geneIds: string[],
+    subscribe?: boolean,
+  ): Promise<ApiResult<SequenceRecord[]>>;
+  getGeneFasta(
+    geneId: string | string[],
+    subscribe = false,
+  ): Promise<ApiResult<SequenceRecord | SequenceRecord[]>> {
+    return this.geneDatabase.getGeneFasta(geneId, subscribe);
   }
 
   getGeneTranscripts(geneId: string): Promise<ApiResult<GeneTranscript[]>> {
@@ -40,7 +51,16 @@ export abstract class Exon {
     geneId: string,
     geneName?: string,
     geneNumber?: number,
-  ): Promise<ApiResult<GeneCdsBed>> {
+  ): Promise<ApiResult<GeneCdsBed>>;
+  getGeneCdsBed(
+    geneIds: string[],
+    geneName?: string,
+  ): Promise<ApiResult<GeneCdsBed[]>>;
+  getGeneCdsBed(
+    geneId: string | string[],
+    geneName?: string,
+    geneNumber?: number,
+  ): Promise<ApiResult<GeneCdsBed | GeneCdsBed[]>> {
     return this.geneDatabase.getGeneCdsBed(geneId, geneName, geneNumber);
   }
 

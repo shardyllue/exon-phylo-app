@@ -8,4 +8,4 @@ export type {
   GeneTranscript,
   MoleculeType,
   SequenceRecord,
-} from '../types/index.js';
+} from '../../types/index.js';

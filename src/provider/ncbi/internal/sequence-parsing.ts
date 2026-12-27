@@ -48,7 +48,7 @@ export function extractFeatureSequence(
   return sequence.slice(start - 1, stop);
 }
 
-function reverseComplement(sequence: string): string {
+export function reverseComplement(sequence: string): string {
   const complement: Record<string, string> = {
     A: 'T',
     C: 'G',

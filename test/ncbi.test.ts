@@ -250,9 +250,16 @@ describe('NcbiGeneDatabase', () => {
   });
 
   it('maps nullable NCBI genomicInfo to an empty location list without inventing a location', async () => {
-    const { database } = makeDatabase(() => ({
-      result: { uids: ['55'], '55': { uid: '55', genomicinfo: null } },
-    }));
+    const { database, requests } = makeDatabase((_url, params) => {
+      if (params.get('retmode') === 'xml') {
+        return `<Entrezgene-Set><Entrezgene>
+          <Entrezgene_type value="protein-coding">6</Entrezgene_type>
+        </Entrezgene></Entrezgene-Set>`;
+      }
+      return {
+        result: { uids: ['55'], '55': { uid: '55', genomicinfo: null } },
+      };
+    });
     const result = await database.getGeneInfo('55');
     expect(result).toMatchObject({
       ok: true,
@@ -265,6 +272,57 @@ describe('NcbiGeneDatabase', () => {
         message: expect.stringContaining('no genomic sequence location'),
       },
     });
+    expect(
+      requests.some(
+        ({ params }) =>
+          params.get('db') === 'gene' && params.get('retmode') === 'xml',
+      ),
+    ).toBe(true);
+  });
+
+  it('retrieves FASTA using the Entrez Gene XML location when ESummary omits genomicinfo', async () => {
+    const geneXml = `<Entrezgene-Set><Entrezgene>
+      <Entrezgene_locus><Gene-commentary>
+        <Gene-commentary_type value="genomic">1</Gene-commentary_type>
+        <Gene-commentary_accession>NZ_TEST</Gene-commentary_accession>
+        <Gene-commentary_version>2</Gene-commentary_version>
+        <Gene-commentary_seqs><Seq-loc><Seq-loc_int><Seq-interval>
+          <Seq-interval_from>9</Seq-interval_from>
+          <Seq-interval_to>14</Seq-interval_to>
+          <Seq-interval_strand><Na-strand value="minus"/></Seq-interval_strand>
+        </Seq-interval></Seq-loc_int></Seq-loc></Gene-commentary_seqs>
+      </Gene-commentary></Entrezgene_locus>
+    </Entrezgene></Entrezgene-Set>`;
+    const { database, requests } = makeDatabase((_url, params) => {
+      if (params.get('retmode') === 'xml') return geneXml;
+      if (params.get('rettype') === 'fasta') {
+        return '>NZ_TEST.2:c15-10 test genomic region\nACGTAC';
+      }
+      return {
+        result: {
+          uids: ['55'],
+          '55': { uid: '55', genomicinfo: [] },
+        },
+      };
+    });
+
+    const result = await database.getGeneFasta('55');
+
+    expect(result).toMatchObject({
+      ok: true,
+      data: {
+        accession: 'NZ_TEST.2',
+        sequence: 'ACGTAC',
+        moleculeType: 'genomic DNA',
+      },
+    });
+    const fastaRequest = requests.find(
+      ({ params }) => params.get('rettype') === 'fasta',
+    );
+    expect(fastaRequest?.params.get('id')).toBe('NZ_TEST.2');
+    expect(fastaRequest?.params.get('seq_start')).toBe('10');
+    expect(fastaRequest?.params.get('seq_stop')).toBe('15');
+    expect(fastaRequest?.params.get('strand')).toBe('2');
   });
 
   it('ignores non-numeric optional exon counts instead of rejecting a gene summary', async () => {
@@ -296,7 +354,10 @@ describe('NcbiGeneDatabase', () => {
       ok: true,
       data: {
         accession: 'NC_000017.11',
+        title: 'NC_000017.11:c7687490-7668421 Homo sapiens chromosome 17',
         sequence: 'ACGTAC',
+        fasta:
+          '>NC_000017.11:c7687490-7668421 Homo sapiens chromosome 17\nACGTAC',
         moleculeType: 'genomic DNA',
         length: 6,
       },
@@ -304,6 +365,70 @@ describe('NcbiGeneDatabase', () => {
     expect(requests[1]?.params.get('seq_start')).toBe('7668421');
     expect(requests[1]?.params.get('seq_stop')).toBe('7687490');
     expect(requests[1]?.params.get('strand')).toBe('2');
+  });
+
+  it('labels subscribed FASTA with taxonomy and numbers batch records by input order', async () => {
+    const taxonomy = `<TaxaSet><Taxon><TaxId>9606</TaxId><LineageEx>
+      <Taxon><Rank>class</Rank><ScientificName>Mammalia</ScientificName></Taxon>
+      <Taxon><Rank>order</Rank><ScientificName>Primates</ScientificName></Taxon>
+    </LineageEx></Taxon></TaxaSet>`;
+    const { database } = makeDatabase((url, params) => {
+      if (url.endsWith('/esummary.fcgi')) {
+        const ids = params.get('id')!.split(',');
+        const result = structuredClone(geneSummary.result);
+        result.uids = ids;
+        for (const id of ids) {
+          result[id] = {
+            ...structuredClone(geneSummary.result['7157']),
+            uid: id,
+          };
+        }
+        return { result };
+      }
+      if (params.get('db') === 'taxonomy') return taxonomy;
+      return '>NC_000017.11 Homo sapiens chromosome 17\nACGTAC\n';
+    });
+
+    const single = await database.getGeneFasta('7157', true);
+    expect(single).toMatchObject({
+      ok: true,
+      data: {
+        accession: 'NC_000017.11',
+        title: 'Mammalia_Primates_Homo_sapiens_p531',
+        fasta: '>Mammalia_Primates_Homo_sapiens_p531\nACGTAC',
+      },
+    });
+
+    const batch = await database.getGeneFasta(['7157', '7157'], true);
+    expect(batch.ok).toBe(true);
+    if (!batch.ok) return;
+    expect(batch.data.map((sequence) => sequence.title)).toEqual([
+      'Mammalia_Primates_Homo_sapiens_p531',
+      'Mammalia_Primates_Homo_sapiens_p532',
+    ]);
+  });
+
+  it('keeps subscribed FASTA available and warns when taxonomy ranks are missing', async () => {
+    const { database } = makeDatabase((url, params) => {
+      if (url.endsWith('/esummary.fcgi')) return geneSummary;
+      if (params.get('db') === 'taxonomy')
+        return '<TaxaSet><Taxon><TaxId>9606</TaxId></Taxon></TaxaSet>';
+      return '>NC_000017.11 Homo sapiens chromosome 17\nACGTAC\n';
+    });
+    const result = await database.getGeneFasta('7157', true);
+    expect(result).toMatchObject({
+      ok: true,
+      data: {
+        title: 'Homo_sapiens_p531',
+        fasta: '>Homo_sapiens_p531\nACGTAC',
+      },
+      metadata: {
+        warnings: [
+          'NCBI taxonomy has no class rank.',
+          'NCBI taxonomy has no order rank.',
+        ],
+      },
+    });
   });
 
   it('returns every linked transcript, CDS feature sequence, and noncoding records without CDS', async () => {
@@ -595,16 +720,32 @@ describe('NcbiGeneDatabase', () => {
     expect(result.data.lines).toEqual(
       segments.map(
         ([start, end]) =>
-          `Actinopteri_Ophidiiformes_Genypterus_blacodes_YjmC1\t${start}\t${end}\tCDS`,
+          `Actinopteri_Ophidiiformes_Genypterus_blacodes_YjmC1\t${start}\t${end}\t${start === 1 || start === 5629 ? 'UTR' : 'CDS'}`,
       ),
     );
     expect(result.metadata.warnings).toBeUndefined();
+
+    const batch = await database.getGeneCdsBed(
+      ['142991958', '142991958'],
+      'YjmC',
+    );
+    expect(batch.ok).toBe(true);
+    if (!batch.ok) return;
+    expect(batch.data).toHaveLength(2);
+    expect(batch.data.map((gene) => gene.geneId)).toEqual([
+      '142991958',
+      '142991958',
+    ]);
+    expect(batch.data.map((gene) => gene.lines[0])).toEqual([
+      'Actinopteri_Ophidiiformes_Genypterus_blacodes_YjmC1\t1\t145\tUTR',
+      'Actinopteri_Ophidiiformes_Genypterus_blacodes_YjmC2\t1\t145\tUTR',
+    ]);
 
     const numbered = await database.getGeneCdsBed('142991958', 'YjmC', 2);
     expect(numbered.ok).toBe(true);
     if (!numbered.ok) return;
     expect(numbered.data.lines[0]).toBe(
-      'Actinopteri_Ophidiiformes_Genypterus_blacodes_YjmC2\t1\t145\tCDS',
+      'Actinopteri_Ophidiiformes_Genypterus_blacodes_YjmC2\t1\t145\tUTR',
     );
 
     const invalidNumber = await database.getGeneCdsBed('142991958', 'YjmC', 0);
@@ -727,13 +868,13 @@ describe('NcbiGeneDatabase', () => {
       result.data.records.map((record) => record.transcriptAccession),
     ).toEqual(['XM_SHORT.1', 'XM_034236154.1']);
     expect(result.data.lines).toEqual([
-      'Actinopteri_Perciformes_Gymnodraco_acuticeps_YjmC1\t1\t239\tCDS',
+      'Actinopteri_Perciformes_Gymnodraco_acuticeps_YjmC1\t1\t239\tUTR',
       'Actinopteri_Perciformes_Gymnodraco_acuticeps_YjmC1\t240\t247\tCDS',
       'Actinopteri_Perciformes_Gymnodraco_acuticeps_YjmC1\t248\t6818\tCDS',
       'Actinopteri_Perciformes_Gymnodraco_acuticeps_YjmC1\t6819\t6967\tCDS',
       'Actinopteri_Perciformes_Gymnodraco_acuticeps_YjmC1\t6968\t19937\tCDS',
       'Actinopteri_Perciformes_Gymnodraco_acuticeps_YjmC1\t19938\t20003\tCDS',
-      'Actinopteri_Perciformes_Gymnodraco_acuticeps_YjmC1\t20004\t20685\tCDS',
+      'Actinopteri_Perciformes_Gymnodraco_acuticeps_YjmC1\t20004\t20685\tUTR',
     ]);
   });
 
@@ -977,11 +1118,11 @@ describe('NcbiGeneDatabase', () => {
     expect(result.data.records).toHaveLength(1);
     expect(result.data.lines).toEqual([
       'Mammalia_Primates_Homo_sapiens_YjmC1\t1\t10\tCDS',
-      'Mammalia_Primates_Homo_sapiens_YjmC1\t11\t14\tCDS',
+      'Mammalia_Primates_Homo_sapiens_YjmC1\t11\t14\tUTR',
       'Mammalia_Primates_Homo_sapiens_YjmC1\t15\t20\tCDS',
       'Mammalia_Primates_Homo_sapiens_YjmC1\t21\t40\tCDS',
       'Mammalia_Primates_Homo_sapiens_YjmC1\t41\t45\tCDS',
-      'Mammalia_Primates_Homo_sapiens_YjmC1\t46\t50\tCDS',
+      'Mammalia_Primates_Homo_sapiens_YjmC1\t46\t50\tUTR',
       'Mammalia_Primates_Homo_sapiens_YjmC1\t51\t19070\tCDS',
     ]);
   });
@@ -1090,17 +1231,17 @@ describe('NcbiGeneDatabase', () => {
     if (!result.ok) return;
     expect(result.data.records).toHaveLength(1);
     expect(result.data.lines).toEqual([
-      'Actinopteri_Siluriformes_Hemibagrus_wyckioides_YjmC1\t1\t5\tCDS',
+      'Actinopteri_Siluriformes_Hemibagrus_wyckioides_YjmC1\t1\t5\tUTR',
       'Actinopteri_Siluriformes_Hemibagrus_wyckioides_YjmC1\t6\t15\tCDS',
-      'Actinopteri_Siluriformes_Hemibagrus_wyckioides_YjmC1\t16\t20\tCDS',
+      'Actinopteri_Siluriformes_Hemibagrus_wyckioides_YjmC1\t16\t20\tUTR',
       'Actinopteri_Siluriformes_Hemibagrus_wyckioides_YjmC1\t21\t40\tCDS',
-      'Actinopteri_Siluriformes_Hemibagrus_wyckioides_YjmC1\t41\t45\tCDS',
+      'Actinopteri_Siluriformes_Hemibagrus_wyckioides_YjmC1\t41\t45\tUTR',
       'Actinopteri_Siluriformes_Hemibagrus_wyckioides_YjmC1\t46\t55\tCDS',
-      'Actinopteri_Siluriformes_Hemibagrus_wyckioides_YjmC1\t56\t60\tCDS',
+      'Actinopteri_Siluriformes_Hemibagrus_wyckioides_YjmC1\t56\t60\tUTR',
       'Actinopteri_Siluriformes_Hemibagrus_wyckioides_YjmC1\t61\t80\tCDS',
-      'Actinopteri_Siluriformes_Hemibagrus_wyckioides_YjmC1\t81\t85\tCDS',
+      'Actinopteri_Siluriformes_Hemibagrus_wyckioides_YjmC1\t81\t85\tUTR',
       'Actinopteri_Siluriformes_Hemibagrus_wyckioides_YjmC1\t86\t95\tCDS',
-      'Actinopteri_Siluriformes_Hemibagrus_wyckioides_YjmC1\t96\t100\tCDS',
+      'Actinopteri_Siluriformes_Hemibagrus_wyckioides_YjmC1\t96\t100\tUTR',
       'Actinopteri_Siluriformes_Hemibagrus_wyckioides_YjmC1\t101\t14591\tCDS',
     ]);
   });
@@ -1202,6 +1343,7 @@ describe('NcbiGeneDatabase', () => {
       baseUrl: base,
       client: axios.create({ adapter }),
       requestsPerSecond: 100,
+      maxRetries: 0,
     });
     expect(await limited.getGeneInfo('7157')).toMatchObject({
       ok: false,
@@ -1226,7 +1368,168 @@ describe('NcbiGeneDatabase', () => {
       database.getGeneInfo('7157'),
     ]);
     expect(results.every((result) => result.ok)).toBe(true);
-    expect(requests).toHaveLength(5);
-    expect(delays).toEqual([500, 1000, 1500, 2000]);
+    expect(requests).toHaveLength(3);
+    expect(delays).toEqual([500, 1000]);
+  });
+
+  it('reuses and coalesces gene summary requests', async () => {
+    const { database, requests } = makeDatabase(() => geneSummary);
+    const results = await Promise.all([
+      database.getGeneInfo('7157'),
+      database.getGeneInfo('7157'),
+    ]);
+
+    expect(results.every((result) => result.ok)).toBe(true);
+    expect(
+      requests.filter(({ params }) => params.get('db') === 'gene'),
+    ).toHaveLength(1);
+
+    await database.getGeneInfo('7157');
+    expect(
+      requests.filter(({ params }) => params.get('db') === 'gene'),
+    ).toHaveLength(1);
+  });
+
+  it('reuses and coalesces taxonomy requests', async () => {
+    const taxonomy = `<TaxaSet><Taxon><TaxId>9606</TaxId><LineageEx>
+      <Taxon><ScientificName>Mammalia</ScientificName><Rank>class</Rank></Taxon>
+      <Taxon><ScientificName>Primates</ScientificName><Rank>order</Rank></Taxon>
+    </LineageEx></Taxon></TaxaSet>`;
+    const { database, requests } = makeDatabase(() => taxonomy);
+    const results = await Promise.all([
+      database.getTaxonomy(9606),
+      database.getTaxonomy(9606),
+    ]);
+
+    expect(results[0]).toEqual(results[1]);
+    expect(
+      requests.filter(({ params }) => params.get('db') === 'taxonomy'),
+    ).toHaveLength(1);
+    await database.getTaxonomy(9606);
+    expect(
+      requests.filter(({ params }) => params.get('db') === 'taxonomy'),
+    ).toHaveLength(1);
+  });
+
+  it('exports BED and reverse-strand FASTA with a single genomic request', async () => {
+    const summary = {
+      result: {
+        uids: ['7157'],
+        '7157': {
+          ...geneSummary.result['7157'],
+          genomicinfo: [
+            { chraccver: 'NC_000017.11', chrstart: 103, chrstop: 100 },
+          ],
+        },
+      },
+    };
+    const genomic = `<GBSet><GBSeq>
+      <GBSeq_accession-version>NC_000017.11</GBSeq_accession-version>
+      <GBSeq_sequence>acgr</GBSeq_sequence>
+    </GBSeq></GBSet>`;
+    const { database, requests } = makeDatabase((_url, params) => {
+      if (params.get('db') === 'gene') return summary;
+      if (params.get('db') === 'taxonomy')
+        return '<TaxaSet><Taxon><TaxId>9606</TaxId></Taxon></TaxaSet>';
+      return genomic;
+    });
+
+    const result = await database.getGeneBedAndFasta({
+      geneId: '7157',
+      geneNumber: 2,
+    });
+
+    expect(result.bed.ok).toBe(true);
+    expect(result.fasta).toMatchObject({
+      ok: true,
+      data: { sequence: 'YCGT', moleculeType: 'genomic DNA' },
+    });
+    expect(requests.map(({ params }) => params.get('db'))).toEqual([
+      'gene',
+      'nuccore',
+      'taxonomy',
+    ]);
+    expect(requests[1]?.params.get('strand')).toBe('1');
+  });
+
+  it('falls back to FASTA when genomic annotations cannot be parsed', async () => {
+    const { database, requests } = makeDatabase((_url, params) => {
+      if (params.get('db') === 'gene') return geneSummary;
+      if (params.get('db') === 'taxonomy')
+        return '<TaxaSet><Taxon><TaxId>9606</TaxId></Taxon></TaxaSet>';
+      return params.get('rettype') === 'fasta'
+        ? '>NC_000017.11\nACGT'
+        : '<invalid/>';
+    });
+
+    const result = await database.getGeneBedAndFasta({ geneId: '7157' });
+
+    expect(result.bed).toMatchObject({
+      ok: false,
+      error: { code: 'INVALID_UPSTREAM_PAYLOAD' },
+    });
+    expect(result.fasta).toMatchObject({
+      ok: true,
+      data: { sequence: 'ACGT' },
+    });
+    expect(
+      requests
+        .find(({ params }) => params.get('rettype') === 'fasta')
+        ?.params.get('strand'),
+    ).toBe('2');
+  });
+
+  it('batches distinct summaries and preserves input order and per-item failures', async () => {
+    const { database, requests } = makeDatabase(() => ({
+      result: { uids: [] },
+    }));
+
+    const results = await database.getGenesBedAndFasta([
+      { geneId: '2' },
+      { geneId: '' },
+      { geneId: '1' },
+    ]);
+
+    expect(requests[0]?.params.get('id')).toBe('2,1');
+    expect(results.map(({ bed }) => (bed.ok ? null : bed.error.code))).toEqual([
+      'NOT_FOUND',
+      'INVALID_INPUT',
+      'NOT_FOUND',
+    ]);
+  });
+
+  it('waits for Retry-After before retrying a throttled request', async () => {
+    let now = 0;
+    const starts: number[] = [];
+    const adapter: AxiosAdapter = async (config) => {
+      starts.push(now);
+      const response = {
+        data: geneSummary,
+        status: 200,
+        statusText: 'OK',
+        headers: {},
+        config,
+      };
+      if (starts.length === 1) {
+        throw new AxiosError('Rate limited', undefined, config, undefined, {
+          ...response,
+          status: 429,
+          headers: { 'retry-after': '2' },
+        });
+      }
+      return response;
+    };
+    const database = new NcbiGeneDatabase({
+      client: axios.create({ adapter }),
+      scheduler: {
+        sleep: async (milliseconds) => {
+          now += milliseconds;
+        },
+      },
+      now: () => now,
+    });
+
+    expect((await database.getGeneInfo('7157')).ok).toBe(true);
+    expect(starts).toEqual([0, 2000]);
   });
 });

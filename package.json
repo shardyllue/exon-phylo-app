@@ -16,7 +16,7 @@
   ],
   "packageManager": "yarn@4.18.0",
   "workspaces": [
-    "Example"
+    "Example/*"
   ],
   "scripts": {
     "build": "tsc",

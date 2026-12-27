@@ -4,9 +4,12 @@ export {
   type NcbiConnectivityOptions,
   type NcbiConnectivityResult,
 } from './provider/ncbi/connectivity.js';
-export { Exon } from './core/exon.js';
-export { GeneDatabase, SequenceAligner } from './core/ports.js';
-export type { AlignmentResult } from './types/alignment.js';
+export {
+  Exon,
+  GeneDatabase,
+  SequenceAligner,
+} from './core/GeneDatabase/index.js';
+export type { AlignmentResult } from './core/GeneDatabase/index.js';
 export type {
   GeneInfo,
   BedRecord,
@@ -18,7 +21,11 @@ export type {
   MoleculeType,
   SequenceRecord,
 } from './types/index.js';
-export type { ApiResult, ErrorCode, ResultMetadata } from './types/index.js';
+export type {
+  ApiResult,
+  ErrorCode,
+  ResultMetadata,
+} from './core/GeneDatabase/index.js';
 export {
   DEFAULT_NCBI_CONFIG,
   type NcbiConfig,
@@ -28,6 +35,8 @@ export {
   NcbiGeneDatabase,
   NcbiExon,
   type NcbiGeneDatabaseOptions,
+  type GeneBedAndFastaResult,
+  type GeneExportRequest,
 } from './provider/ncbi/index.js';
 export {
   RequestRateLimiter,

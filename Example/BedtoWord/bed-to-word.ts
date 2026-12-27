@@ -1,7 +1,7 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { Document, Packer, Paragraph, Tab, TextRun } from 'docx';
-import { NcbiExon, type ApiResult, type GeneSearchHit } from '@exon-phylo/api';
+import { NcbiExon, type GeneCdsBed, type GeneSearchHit } from '@exon-phylo/api';
 
 interface RequestedGene {
   organism: string;
@@ -29,9 +29,9 @@ const defaultRequestedGenes: RequestedGene[] = [
   { organism: 'Hypomesus transpacificus', gene: 'YjmC' },
   { organism: 'Ictalurus furcatus', gene: 'YjmC' },
   { organism: 'Kryptolebias marmoratus', gene: 'YjmC' },
-  { organism: 'Methanobacterium subterraneum', gene: 'YjmC' },
-  { organism: 'Methanobrevibacter acididurans', gene: 'YjmC' },
-  { organism: 'Methanobrevibacter arboriphilus', gene: 'YjmC' },
+  { organism: 'Methanobacterium subterraneum', gene: 'ComC', limit: 1},
+  { organism: 'Methanobrevibacter acididurans', gene: 'ComC', limit: 1},
+  { organism: 'Methanobrevibacter arboriphilus', gene: 'ComC', limit: 1},
 ];
 
 let requestedGenes: RequestedGene[];
@@ -49,7 +49,7 @@ if (requestedGenes.length === 0) {
   process.exit(2);
 }
 
-const outputPath = resolve(process.env.OUTPUT ?? 'BedtoWord/result.docx');
+const outputPath = resolve(process.env.OUTPUT ?? 'result.docx');
 if (!outputPath.toLowerCase().endsWith('.docx')) {
   console.error('Путь результата должен иметь расширение .docx.');
   process.exit(2);
@@ -59,9 +59,25 @@ const exon = new NcbiExon({
   ...(process.env.NCBI_EMAIL ? { email: process.env.NCBI_EMAIL } : {}),
   ...(process.env.NCBI_API_KEY ? { apiKey: process.env.NCBI_API_KEY } : {}),
   requestsPerSecond: 1,
+  maxRetries: 2,
 });
 const outputRows: string[] = [];
 let failures = 0;
+const searches = await Promise.all(
+  requestedGenes.map(async (requested) => {
+    try {
+      return {
+        result: await exon.searchGenes({
+          organism: requested.organism,
+          gene: requested.gene,
+          limit: 100,
+        }),
+      };
+    } catch (error) {
+      return { error };
+    }
+  }),
+);
 
 for (const [index, requested] of requestedGenes.entries()) {
   const context = `${requested.organism} / ${requested.gene}`;
@@ -73,13 +89,12 @@ for (const [index, requested] of requestedGenes.entries()) {
   };
 
   try {
-    const search = await withRateLimitRetries(context, 'поиск гена', () =>
-      exon.searchGenes({
-        organism: requested.organism,
-        gene: requested.gene,
-        limit: 100,
-      }),
-    );
+    const searchAttempt = searches[index]!;
+    if ('error' in searchAttempt) {
+      failRequest(errorMessage(searchAttempt.error));
+      continue;
+    }
+    const search = searchAttempt.result;
     if (!search.ok) {
       failRequest(`${search.error.code}: ${search.error.message}`);
       continue;
@@ -116,21 +131,19 @@ for (const [index, requested] of requestedGenes.entries()) {
 
     let processedCandidates = 0;
     const candidateIssues: string[] = [];
-    for (const [candidateIndex, candidate] of candidates.entries()) {
-      const geneNumber = candidateIndex + 1;
-      const geneInfo = await withRateLimitRetries(
-        context,
-        `получение Gene ID ${candidate.id}`,
-        () => exon.getGeneInfo(candidate.id),
-      );
-      if (!geneInfo.ok) {
-        candidateIssues.push(
-          `Gene ID ${candidate.id}: ошибка получения сведений: ${geneInfo.error.code}: ${geneInfo.error.message}`,
-        );
-        continue;
+    const geneIds: string[] = [];
+    for (const candidate of candidates) {
+      let actualOrganism = candidate.organism;
+      if (!actualOrganism) {
+        const geneInfo = await exon.getGeneInfo(candidate.id);
+        if (!geneInfo.ok) {
+          candidateIssues.push(
+            `Gene ID ${candidate.id}: ошибка получения сведений: ${geneInfo.error.code}: ${geneInfo.error.message}`,
+          );
+          continue;
+        }
+        actualOrganism = geneInfo.data.organism?.scientificName;
       }
-
-      const actualOrganism = geneInfo.data.organism?.scientificName;
       if (!actualOrganism) {
         candidateIssues.push(
           `у Gene ID ${candidate.id} не указано название организма`,
@@ -143,73 +156,57 @@ for (const [index, requested] of requestedGenes.entries()) {
         );
         continue;
       }
+      geneIds.push(candidate.id);
+    }
 
-      const bed = await withRateLimitRetries(
-        context,
-        `получение CDS для Gene ID ${candidate.id}`,
-        () => exon.getGeneCdsBed(candidate.id, requested.gene, geneNumber),
+    let bedResults: { geneId: string; geneNumber: number; data: GeneCdsBed }[];
+    if (geneIds.length > 0) {
+      const batch = await exon.getGenesBedAndFasta(
+        geneIds.map((geneId, geneIndex) => ({
+          geneId,
+          geneName: requested.gene,
+          geneNumber: geneIndex + 1,
+        })),
       );
-      if (!bed.ok) {
-        candidateIssues.push(
-          `Gene ID ${candidate.id}: ${bed.error.code}: ${bed.error.message}`,
-        );
-        continue;
-      }
-      reportWarnings(
-        `${context} / Gene ID ${candidate.id}`,
-        bed.metadata.warnings,
-      );
-
-      if (bed.data.records.length === 0 || bed.data.lines.length === 0) {
-        const detail = bed.metadata.warnings?.find((warning) =>
-          /no genomic CDS features|no matching genomic mRNA or CDS features|could not be matched/i.test(
-            warning,
-          ),
-        );
-        candidateIssues.push(
-          `Gene ID ${candidate.id}: ${detail ?? 'не найдено CDS-интервалов'}`,
-        );
-        continue;
-      }
-      if (
-        !bed.data.organism ||
-        !bed.data.taxonomicClass ||
-        !bed.data.taxonomicOrder
-      ) {
-        candidateIssues.push(
-          `Gene ID ${candidate.id}: недостаточно таксономических данных для формирования метки строки`,
-        );
-        continue;
-      }
-
-      const geneRows: string[] = [];
-      const malformedLine = bed.data.lines.some((line) => {
-        const fields = line.split('\t');
-        if (
-          fields.length !== 4 ||
-          !fields[0] ||
-          !fields[1] ||
-          !fields[2] ||
-          !fields[3]
-        ) {
-          return true;
+      bedResults = [];
+      for (const [geneIndex, item] of batch.entries()) {
+        const geneId = geneIds[geneIndex]!;
+        if (!item.bed.ok) {
+          candidateIssues.push(
+            `Gene ID ${geneId}: ${item.bed.error.code}: ${item.bed.error.message}`,
+          );
+          continue;
         }
-        geneRows.push(line);
-        return false;
-      });
-
-      if (malformedLine) {
-        candidateIssues.push(
-          `Gene ID ${candidate.id}: API вернул строку CDS неожиданного формата`,
+        reportWarnings(
+          `${context} / Gene ID ${geneId}`,
+          item.bed.metadata.warnings,
         );
-        continue;
+        bedResults.push({
+          geneId,
+          geneNumber: geneIndex + 1,
+          data: item.bed.data,
+        });
+        if (!item.fasta.ok) {
+          console.warn(
+            `Не удалось получить дополнительную FASTA-запись для Gene ID ${geneId}: ${item.fasta.error.code}: ${item.fasta.error.message}`,
+          );
+        }
       }
 
-      outputRows.push(...geneRows);
-      processedCandidates += 1;
-      console.log(
-        `[${index + 1}/${requestedGenes.length}] Gene ID ${bed.data.geneId} (${requested.gene}${geneNumber}): ${geneRows.length} CDS-интервал(ов)`,
-      );
+      for (const resultItem of bedResults) {
+        const { geneId, geneNumber, data: bed } = resultItem;
+        const result = extractGeneRows(bed);
+        if ('issue' in result) {
+          candidateIssues.push(`Gene ID ${geneId}: ${result.issue}`);
+          continue;
+        }
+
+        outputRows.push(...result.rows);
+        processedCandidates += 1;
+        console.log(
+          `[${index + 1}/${requestedGenes.length}] Gene ID ${bed.geneId} (${requested.gene}${geneNumber}): ${result.rows.length} CDS-интервал(ов)`,
+        );
+      }
     }
     if (processedCandidates > 1) {
       console.log(
@@ -223,6 +220,14 @@ for (const [index, requested] of requestedGenes.entries()) {
     } else {
       for (const issue of candidateIssues) {
         console.warn(`Пропущен кандидат для ${context}: ${issue}`);
+      }
+      if (candidateIssues.length > 0) {
+        requestFailed = true;
+        if (processedCandidates > 0) {
+          console.error(
+            `Частичная ошибка для ${context}: ${candidateIssues.length} кандидат(ов) пропущено.`,
+          );
+        }
       }
     }
   } catch (error) {
@@ -356,6 +361,30 @@ function findCandidates(hits: GeneSearchHit[], term: string): GeneSearchHit[] {
   return hits.filter((hit) => exactWord.test(hit.description ?? ''));
 }
 
+function extractGeneRows(
+  bed: GeneCdsBed,
+): { rows: string[] } | { issue: string } {
+  if (bed.records.length === 0 || bed.lines.length === 0) {
+    return { issue: 'не найдено CDS-интервалов' };
+  }
+  if (!bed.organism || !bed.taxonomicClass || !bed.taxonomicOrder) {
+    return {
+      issue:
+        'недостаточно таксономических данных для формирования метки строки',
+    };
+  }
+
+  const rows: string[] = [];
+  for (const line of bed.lines) {
+    const fields = line.split('\t');
+    if (fields.length !== 4 || fields.some((field) => field.length === 0)) {
+      return { issue: 'API вернул строку CDS неожиданного формата' };
+    }
+    rows.push(line);
+  }
+  return { rows };
+}
+
 function organismMatches(requested: string, actual: string): boolean {
   const expected = normalize(requested);
   const observed = normalize(actual);
@@ -380,30 +409,4 @@ function reportWarnings(context: string, warnings: string[] | undefined): void {
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
-}
-
-async function withRateLimitRetries<T>(
-  context: string,
-  operation: string,
-  request: () => Promise<ApiResult<T>>,
-): Promise<ApiResult<T>> {
-  const retries = 2;
-  for (let attempt = 0; ; attempt += 1) {
-    const result = await request();
-    if (
-      result.ok ||
-      result.error.code !== 'RATE_LIMITED' ||
-      attempt >= retries
-    ) {
-      return result;
-    }
-
-    const delayMs = Math.max(result.error.retryAfterMs ?? 0, 10_000);
-    console.warn(
-      `Ограничение NCBI для ${context} (${operation}); повтор через ${Math.ceil(delayMs / 1000)} с. (${attempt + 1}/${retries})`,
-    );
-    await new Promise<void>((resolveDelay) =>
-      setTimeout(resolveDelay, delayMs),
-    );
-  }
 }

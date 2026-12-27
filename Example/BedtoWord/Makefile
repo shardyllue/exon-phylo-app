@@ -1,7 +1,7 @@
 .PHONY: build run
 .DEFAULT_GOAL := run
 
-OUTPUT ?= BedtoWord/result.docx
+OUTPUT ?= result.docx
 
 build:
 	yarn workspace @exon-phylo/api build

@@ -8,6 +8,7 @@ const realScheduler: RateLimitScheduler = {
 /** Smooth spacing limiter; concurrent callers reserve distinct request slots. */
 export class RequestRateLimiter {
   private nextAvailableAt = 0;
+  private pausedUntil = 0;
   private pending: Promise<void> = Promise.resolve();
   private readonly intervalMs: number;
   private readonly scheduler: RateLimitScheduler;
@@ -30,15 +31,25 @@ export class RequestRateLimiter {
   acquire(): Promise<void> {
     const acquisition = this.pending.then(async () => {
       const now = this.now();
-      const slot = Math.max(now, this.nextAvailableAt);
+      let slot = Math.max(now, this.nextAvailableAt, this.pausedUntil);
       const delay = slot - now;
       if (delay > 0) await this.scheduler.sleep(delay);
+      // Another request may have received a 429 while this slot was waiting.
+      while (this.pausedUntil > slot) {
+        const pausedUntil = this.pausedUntil;
+        await this.scheduler.sleep(Math.max(0, pausedUntil - this.now()));
+        slot = pausedUntil;
+      }
       // Advance from actual wake-up time. If a timer or event loop wakes late,
       // the next request waits a full interval instead of joining a burst.
       this.nextAvailableAt = Math.max(slot, this.now()) + this.intervalMs;
     });
     this.pending = acquisition.catch(() => undefined);
     return acquisition;
+  }
+
+  pauseUntil(timestamp: number): void {
+    this.pausedUntil = Math.max(this.pausedUntil, timestamp);
   }
 }
 

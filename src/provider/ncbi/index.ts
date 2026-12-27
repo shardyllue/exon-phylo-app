@@ -1,5 +1,4 @@
-import axios, { type AxiosInstance } from 'axios';
-import { XMLParser } from 'fast-xml-parser';
+import axios, { type AxiosInstance, type AxiosRequestConfig } from 'axios';
 import { z } from 'zod';
 import { DEFAULT_NCBI_CONFIG } from '../../config.js';
 import type {
@@ -11,35 +10,51 @@ import type {
   GeneTranscript,
   SequenceRecord,
 } from '../../types/index.js';
-import { GeneDatabase } from '../../core/ports.js';
+import { GeneDatabase } from '../../core/GeneDatabase/index.js';
 import {
   failure,
   success,
   type ApiResult,
   type ErrorCode,
-} from '../../core/result.js';
+} from '../../core/GeneDatabase/result.js';
 import { defaultNcbiRateLimiter, RequestRateLimiter } from './rate-limiter.js';
 import type { NcbiGeneDatabaseOptions } from './types/options.js';
 import { isNcbiFailure } from './internal/error-mapping.js';
-import { getGeneCdsBed } from './internal/cds-export.js';
-import { getFeatureQualifiers } from './internal/feature-helpers.js';
 import {
-  extractFeatureSequence,
-  inferMoleculeType,
-} from './internal/sequence-parsing.js';
-import type { FastaRecord } from './types/fasta-record.js';
+  getGeneCdsBed,
+  type LoadGenomicFeatures,
+} from './internal/cds-export.js';
 import {
-  entrezGeneXmlSchema,
   esearchSchema,
   geneSummaryRecordSchema,
   geneSummarySchema,
-  geneXmlTypeSchema,
-  genBankRecordSchema,
-  genBankFeatureSchema,
-  genBankXmlSchema,
   linkSchema,
-  ncbiTaxonomySchema,
 } from './types/schemas.js';
+import { parseFasta } from './internal/fasta.js';
+import { parseGenBankRecord } from './internal/genbank-record.js';
+import { parseGenomicFeatures } from './internal/genomic-features.js';
+import { parseGeneXmlLocation } from './internal/gene-location.js';
+import { parseTaxonomy } from './internal/taxonomy.js';
+import { buildTaxonomicGeneLabel } from './internal/cds-format.js';
+import { BatchCache } from './internal/batch-cache.js';
+import { reverseComplement } from './internal/sequence-parsing.js';
+
+export interface GeneBedAndFastaResult {
+  bed: ApiResult<GeneCdsBed>;
+  fasta: ApiResult<SequenceRecord>;
+}
+
+export interface GeneExportRequest {
+  geneId: string;
+  geneName?: string;
+  geneNumber?: number;
+}
+
+const GENE_SUMMARY_CACHE_TTL_MS = 5 * 60 * 1_000;
+const TAXONOMY_CACHE_TTL_MS = 24 * 60 * 60 * 1_000;
+const CACHE_MAX_ENTRIES = 500;
+const SUMMARY_BATCH_SIZE = 50;
+const EXPORT_CONCURRENCY = 3;
 
 export { NcbiExon } from './ncbi-exon.js';
 export { RequestRateLimiter, defaultNcbiRateLimiter } from './rate-limiter.js';
@@ -50,21 +65,6 @@ interface NcbiFailure extends Error {
   status?: number;
   retryAfterMs?: number;
 }
-
-const xmlParser = new XMLParser({
-  ignoreAttributes: true,
-  trimValues: true,
-  parseTagValue: false,
-  processEntities: true,
-});
-
-const entrezGeneXmlParser = new XMLParser({
-  ignoreAttributes: false,
-  attributeNamePrefix: '@_',
-  trimValues: true,
-  parseTagValue: false,
-  processEntities: true,
-});
 
 /** NCBI implementation of the provider-neutral gene database port. */
 export class NcbiGeneDatabase extends GeneDatabase {
@@ -77,6 +77,25 @@ export class NcbiGeneDatabase extends GeneDatabase {
   private readonly defaultSearchLimit: number;
   private readonly maxSearchLimit: number;
   private readonly limiter: RequestRateLimiter;
+  private readonly maxRetries: number;
+  private readonly sleep: (milliseconds: number) => Promise<void>;
+  private readonly now: () => number;
+  private readonly geneSummaryCache = new BatchCache<
+    string,
+    z.infer<typeof geneSummaryRecordSchema>
+  >(GENE_SUMMARY_CACHE_TTL_MS, CACHE_MAX_ENTRIES);
+  private readonly taxonomyCache = new BatchCache<
+    number,
+    ReturnType<typeof parseTaxonomy>
+  >(TAXONOMY_CACHE_TTL_MS, CACHE_MAX_ENTRIES);
+  private readonly geneLocationCache = new BatchCache<string, GeneLocation>(
+    60 * 60 * 1_000,
+    CACHE_MAX_ENTRIES,
+  );
+  private readonly searchCache = new BatchCache<
+    string,
+    z.infer<typeof esearchSchema>['esearchresult']
+  >(60_000, CACHE_MAX_ENTRIES);
   private requestCounter = 0;
 
   constructor(options: NcbiGeneDatabaseOptions = {}) {
@@ -90,6 +109,14 @@ export class NcbiGeneDatabase extends GeneDatabase {
     this.defaultSearchLimit = config.defaultSearchLimit;
     this.maxSearchLimit = config.maxSearchLimit;
     this.client = options.client ?? axios.create();
+    this.maxRetries = options.maxRetries ?? 2;
+    if (!Number.isInteger(this.maxRetries) || this.maxRetries < 0) {
+      throw new RangeError('maxRetries must be a non-negative integer');
+    }
+    this.sleep = (milliseconds) =>
+      config.scheduler?.sleep(milliseconds) ??
+      new Promise((resolve) => setTimeout(resolve, milliseconds));
+    this.now = config.now ?? Date.now;
     this.limiter =
       options.rateLimiter ??
       (config.requestsPerSecond === DEFAULT_NCBI_CONFIG.requestsPerSecond &&
@@ -115,17 +142,20 @@ export class NcbiGeneDatabase extends GeneDatabase {
       // Gene Name is too narrow for NCBI records whose symbol is LOC* but whose
       // description/designation contains the requested family name (e.g. YjmC).
       const query = `("${escapeTerm(input.organism)}"[Organism]) AND ("${escapeTerm(input.gene)}"[All Fields])`;
-      const payload = await this.getJson('esearch.fcgi', {
-        db: 'gene',
-        term: query,
-        retmode: 'json',
-        retmax: limit,
-        retstart: offset,
+      const key = JSON.stringify([query, limit, offset]);
+      const searches = await this.searchCache.getMany([key], async () => {
+        const payload = await this.getJson('esearch.fcgi', {
+          db: 'gene',
+          term: query,
+          retmode: 'json',
+          retmax: limit,
+          retstart: offset,
+        });
+        const parsed = esearchSchema.safeParse(payload);
+        if (!parsed.success) throw this.invalidPayload('ESearch', parsed.error);
+        return new Map([[key, parsed.data.esearchresult]]);
       });
-      const parsed = esearchSchema.safeParse(payload);
-      if (!parsed.success) throw this.invalidPayload('ESearch', parsed.error);
-      const count = parsed.data.esearchresult.count;
-      const ids = parsed.data.esearchresult.idlist;
+      const { count, idlist: ids } = searches.get(key)!;
       let hits: GeneSearchHit[] = ids.map((id) => ({ id }));
       let retiredCount = 0;
 
@@ -259,7 +289,50 @@ export class NcbiGeneDatabase extends GeneDatabase {
     }
   }
 
-  async getGeneFasta(geneId: string): Promise<ApiResult<SequenceRecord>> {
+  getGeneFasta(
+    geneId: string,
+    subscribe?: boolean,
+  ): Promise<ApiResult<SequenceRecord>>;
+  getGeneFasta(
+    geneIds: string[],
+    subscribe?: boolean,
+  ): Promise<ApiResult<SequenceRecord[]>>;
+  async getGeneFasta(
+    geneId: string | string[],
+    subscribe = false,
+  ): Promise<ApiResult<SequenceRecord | SequenceRecord[]>> {
+    if (Array.isArray(geneId)) {
+      await this.fetchGeneSummaries(geneId.filter((id) => id.trim())).catch(
+        () => undefined,
+      );
+      const results = await mapWithConcurrency(
+        geneId,
+        EXPORT_CONCURRENCY,
+        (id, index) => this.fetchGeneFasta(id, subscribe, index + 1),
+      );
+      const failed = results.find((result) => !result.ok);
+      if (failed && !failed.ok) return failed;
+      const successful = results.filter((result) => result.ok);
+      const sequences = successful.map((result) => result.data);
+      const warnings = successful.flatMap(
+        (result) => result.metadata.warnings ?? [],
+      );
+      const requestId = successful[0]?.metadata.requestId;
+      return success(sequences, {
+        provider: 'ncbi',
+        requestId: requestId ?? this.nextRequestId(),
+        ...(warnings.length > 0 ? { warnings } : {}),
+      });
+    }
+    return this.fetchGeneFasta(geneId, subscribe, 1);
+  }
+
+  private async fetchGeneFasta(
+    geneId: string,
+    subscribe: boolean,
+    geneNumber: number,
+    loadGenomicFeatures?: LoadGenomicFeatures,
+  ): Promise<ApiResult<SequenceRecord>> {
     const requestId = this.nextRequestId();
     if (!geneId.trim()) {
       return failure(
@@ -279,7 +352,21 @@ export class NcbiGeneDatabase extends GeneDatabase {
           'ncbi',
           requestId,
         );
-      const location = record.genomicinfo?.[0];
+      const summaryLocation = record.genomicinfo?.[0];
+      // ESummary endpoints are zero-based; EFetch takes one-based coordinates.
+      const location = summaryLocation
+        ? {
+            accession: summaryLocation.chraccver,
+            start:
+              Math.min(summaryLocation.chrstart, summaryLocation.chrstop) + 1,
+            stop:
+              Math.max(summaryLocation.chrstart, summaryLocation.chrstop) + 1,
+            strand:
+              summaryLocation.chrstart > summaryLocation.chrstop
+                ? ('reverse' as const)
+                : ('forward' as const),
+          }
+        : await this.resolveGeneXmlLocation(geneId);
       if (!location) {
         return failure(
           'NOT_FOUND',
@@ -288,21 +375,34 @@ export class NcbiGeneDatabase extends GeneDatabase {
           requestId,
         );
       }
-      // Gene ESummary endpoints are zero-based; EFetch seq_start/seq_stop are
-      // one-based inclusive. Normalize reverse-strand endpoint order first.
-      const start = Math.min(location.chrstart, location.chrstop) + 1;
-      const stop = Math.max(location.chrstart, location.chrstop) + 1;
-      const strand = location.chrstart > location.chrstop ? 2 : 1;
-      const raw = await this.getText('efetch.fcgi', {
-        db: 'nuccore',
-        id: location.chraccver,
-        seq_start: start,
-        seq_stop: stop,
-        strand,
-        rettype: 'fasta',
-        retmode: 'text',
-      });
-      const fasta = this.parseFasta(raw, 'gene genomic sequence');
+      const { accession, start, stop } = location;
+      const strand = location.strand === 'reverse' ? 2 : 1;
+      const genomic = loadGenomicFeatures
+        ? await loadGenomicFeatures(location, record.name).catch(
+            () => undefined,
+          )
+        : undefined;
+      const bases = genomic?.sequence?.replace(/\s+/g, '').toUpperCase();
+      const sharedSequence =
+        genomic?.accession === accession && bases?.length === stop - start + 1
+          ? strand === 2
+            ? reverseComplement(bases)
+            : bases
+          : undefined;
+      const raw = sharedSequence
+        ? `>${accession} ${genomic?.definition ?? ''}\n${sharedSequence}`
+        : await this.getText('efetch.fcgi', {
+            db: 'nuccore',
+            id: accession,
+            seq_start: start,
+            seq_stop: stop,
+            strand,
+            rettype: 'fasta',
+            retmode: 'text',
+          });
+      const fasta = parseFasta(raw, 'gene genomic sequence', (source, cause) =>
+        this.invalidPayload(source, cause),
+      );
       const sequence: SequenceRecord = {
         ...fasta,
         moleculeType: 'genomic DNA',
@@ -313,15 +413,115 @@ export class NcbiGeneDatabase extends GeneDatabase {
           ? [
               'NCBI returned multiple assembly locations; the first ESummary genomic location was used.',
             ]
-          : undefined;
+          : [];
+      if (subscribe) {
+        let taxonomy: { taxonomicClass?: string; taxonomicOrder?: string } = {};
+        if (record.organism?.taxid !== undefined) {
+          try {
+            taxonomy = await this.getTaxonomy(record.organism.taxid);
+          } catch (error) {
+            const taxonomyFailure = this.toFailure(error, requestId);
+            if (!taxonomyFailure.ok) {
+              warnings.push(
+                `NCBI taxonomy lookup failed (${taxonomyFailure.error.code}): ${taxonomyFailure.error.message}`,
+              );
+            }
+          }
+        } else {
+          warnings.push(
+            'Gene record has no organism TaxID; class and order are unavailable.',
+          );
+        }
+        if (!taxonomy.taxonomicClass)
+          warnings.push('NCBI taxonomy has no class rank.');
+        if (!taxonomy.taxonomicOrder)
+          warnings.push('NCBI taxonomy has no order rank.');
+        const label = buildTaxonomicGeneLabel({
+          taxonomicClass: taxonomy.taxonomicClass,
+          taxonomicOrder: taxonomy.taxonomicOrder,
+          organism: record.organism?.scientificname,
+          geneDescription: record.description,
+          geneSymbol: record.name,
+          geneId: record.uid ?? geneId,
+          geneNumber,
+        });
+        sequence.title = label;
+        sequence.fasta = `>${label}\n${sequence.sequence}`;
+      }
       return success(sequence, {
         provider: 'ncbi',
         requestId,
-        ...(warnings ? { warnings } : {}),
+        ...(warnings.length > 0 ? { warnings } : {}),
       });
     } catch (error) {
       return this.toFailure(error, requestId);
     }
+  }
+
+  async getGeneBedAndFasta({
+    geneId,
+    geneName,
+    geneNumber = 1,
+  }: GeneExportRequest): Promise<GeneBedAndFastaResult> {
+    const intervals = new Map<string, ReturnType<LoadGenomicFeatures>>();
+    const loadGenomicFeatures: LoadGenomicFeatures = (location, symbol) => {
+      const key = JSON.stringify([
+        location.accession,
+        location.start,
+        location.stop,
+        symbol,
+      ]);
+      const pending = intervals.get(key);
+      if (pending) return pending;
+      const request = this.getGenomicFeatures(
+        location.accession,
+        location.start,
+        location.stop,
+        geneId,
+        symbol,
+      );
+      intervals.set(key, request);
+      return request;
+    };
+    // Do not add an annotated fetch if the BED branch rejects its input.
+    const sharedLoader =
+      Number.isInteger(geneNumber) && geneNumber > 0
+        ? loadGenomicFeatures
+        : undefined;
+    const fastaGeneNumber = sharedLoader ? geneNumber : 1;
+    const [bed, fasta] = await Promise.all([
+      getGeneCdsBed(this, geneId, geneName, geneNumber, sharedLoader),
+      this.fetchGeneFasta(geneId, true, fastaGeneNumber, sharedLoader),
+    ]);
+    return { bed, fasta };
+  }
+
+  async getGenesBedAndFasta(
+    requests: readonly GeneExportRequest[],
+  ): Promise<GeneBedAndFastaResult[]> {
+    const results: GeneBedAndFastaResult[] = [];
+    for (let start = 0; start < requests.length; start += SUMMARY_BATCH_SIZE) {
+      const batch = requests.slice(start, start + SUMMARY_BATCH_SIZE);
+      // If a batch fails, individual requests can still return partial results.
+      await this.fetchGeneSummaries(
+        batch.map(({ geneId }) => geneId).filter((id) => id.trim()),
+      ).catch(() => undefined);
+      let nextIndex = 0;
+      await Promise.all(
+        Array.from(
+          { length: Math.min(batch.length, EXPORT_CONCURRENCY) },
+          async () => {
+            while (nextIndex < batch.length) {
+              const index = nextIndex++;
+              results[start + index] = await this.getGeneBedAndFasta(
+                batch[index]!,
+              );
+            }
+          },
+        ),
+      );
+    }
+    return results;
   }
 
   async getGeneTranscripts(
@@ -386,7 +586,13 @@ export class NcbiGeneDatabase extends GeneDatabase {
                 rettype: 'gb',
                 retmode: 'xml',
               });
-              return { ok: true, uid, value: this.mapGenBankRecord(xml) };
+              return {
+                ok: true,
+                uid,
+                value: parseGenBankRecord(xml, (source, cause) =>
+                  this.invalidPayload(source, cause),
+                ),
+              };
             } catch (error) {
               return { ok: false, uid, error };
             }
@@ -434,8 +640,41 @@ export class NcbiGeneDatabase extends GeneDatabase {
   getGeneCdsBed(
     geneId: string,
     requestedGeneName?: string,
+    requestedGeneNumber?: number,
+  ): Promise<ApiResult<GeneCdsBed>>;
+  getGeneCdsBed(
+    geneIds: string[],
+    requestedGeneName?: string,
+  ): Promise<ApiResult<GeneCdsBed[]>>;
+  async getGeneCdsBed(
+    geneId: string | string[],
+    requestedGeneName?: string,
     requestedGeneNumber = 1,
-  ): Promise<ApiResult<GeneCdsBed>> {
+  ): Promise<ApiResult<GeneCdsBed | GeneCdsBed[]>> {
+    if (Array.isArray(geneId)) {
+      await this.fetchGeneSummaries(geneId.filter((id) => id.trim())).catch(
+        () => undefined,
+      );
+      const batchResults = await mapWithConcurrency(
+        geneId,
+        EXPORT_CONCURRENCY,
+        (id, index) => getGeneCdsBed(this, id, requestedGeneName, index + 1),
+      );
+      const failed = batchResults.find((result) => !result.ok);
+      if (failed && !failed.ok) return failed;
+      const successful = batchResults.filter((result) => result.ok);
+      const results = successful.map((result) => result.data);
+      const warnings = successful.flatMap(
+        (result) => result.metadata.warnings ?? [],
+      );
+      const requestId = successful[0]?.metadata.requestId;
+
+      return success(results, {
+        provider: 'ncbi',
+        requestId: requestId ?? this.nextRequestId(),
+        ...(warnings.length > 0 ? { warnings } : {}),
+      });
+    }
     return getGeneCdsBed(this, geneId, requestedGeneName, requestedGeneNumber);
   }
 
@@ -455,191 +694,63 @@ export class NcbiGeneDatabase extends GeneDatabase {
       rettype: 'gb',
       retmode: 'xml',
     });
-    let parsedXml: unknown;
-    try {
-      parsedXml = xmlParser.parse(xml);
-    } catch (error) {
-      throw this.invalidPayload('EFetch genomic feature XML', error);
-    }
-    const root = genBankXmlSchema.safeParse(parsedXml);
-    if (!root.success)
-      throw this.invalidPayload('EFetch genomic feature XML', root.error);
-    const records = Array.isArray(root.data.GBSet.GBSeq)
-      ? root.data.GBSet.GBSeq
-      : [root.data.GBSet.GBSeq];
-    if (records.length !== 1) {
-      throw this.invalidPayload(
-        'EFetch genomic feature XML',
-        new Error('Expected exactly one genomic record.'),
-      );
-    }
-    const record = genBankRecordSchema.safeParse(records[0]);
-    if (!record.success)
-      throw this.invalidPayload('EFetch genomic feature record', record.error);
-    const featuresValue = record.data['GBSeq_feature-table']?.GBFeature;
-    const rawFeatures =
-      featuresValue === undefined
-        ? []
-        : Array.isArray(featuresValue)
-          ? featuresValue
-          : [featuresValue];
-    const features: Array<{
-      feature: unknown;
-      intervals: Array<{ start: number; end: number }>;
-    }> = [];
-    for (const rawFeature of rawFeatures) {
-      const parsedFeature = genBankFeatureSchema.safeParse(rawFeature);
-      if (!parsedFeature.success) continue;
-      if (!['mRNA', 'CDS'].includes(parsedFeature.data.GBFeature_key)) continue;
-      const intervalValue = parsedFeature.data.GBFeature_intervals?.GBInterval;
-      const rawIntervals =
-        intervalValue === undefined
-          ? []
-          : Array.isArray(intervalValue)
-            ? intervalValue
-            : [intervalValue];
-      const intervals = rawIntervals
-        .filter(
-          (interval) =>
-            !interval.GBInterval_accession ||
-            interval.GBInterval_accession === accession,
-        )
-        .map((interval) => ({
-          start: Math.min(interval.GBInterval_from, interval.GBInterval_to),
-          end: Math.max(interval.GBInterval_from, interval.GBInterval_to),
-        }));
-      const qualifiers = getFeatureQualifiers(parsedFeature.data);
-      const xrefs = qualifiers.db_xref ?? [];
-      const matchesGene = xrefs.some(
-        (xref) =>
-          xref === `GeneID:${geneId}` ||
-          xref.startsWith(`GeneID:${geneId}.`) ||
-          xref.startsWith(`GeneID:${geneId};`),
-      );
-      const matchesSymbol =
-        qualifiers.gene !== undefined &&
-        qualifiers.gene.some((symbol) => {
-          const normalized = symbol.toLowerCase();
-          return (
-            normalized === geneId.toLowerCase() ||
-            (geneSymbol !== undefined &&
-              normalized === geneSymbol.toLowerCase())
-          );
-        });
-      if (matchesGene || matchesSymbol) {
-        features.push({ feature: rawFeature, intervals });
-      }
-    }
-    return {
-      features,
-      organism: record.data.GBSeq_definition?.match(
-        /^([A-Z][a-z]+ [a-z]+)/,
-      )?.[1],
-    };
+    return parseGenomicFeatures(
+      xml,
+      accession,
+      geneId,
+      geneSymbol,
+      (source, cause) => this.invalidPayload(source, cause),
+    );
   }
 
   /**
    * ESummary omits genomicinfo for some genes (notably prokaryotic genes).
-   * The Entrez Gene XML record still contains the genomic location, so use it
-   * as a fallback before failing BED export with NOT_FOUND.
+   * The Entrez Gene XML record can still contain the genomic location, so use
+   * it as a fallback before failing sequence or BED export with NOT_FOUND.
    */
   async resolveGeneXmlLocation(
     geneId: string,
   ): Promise<GeneLocation | undefined> {
-    const xml = await this.getText('efetch.fcgi', {
-      db: 'gene',
-      id: geneId,
-      retmode: 'xml',
+    const result = await this.geneLocationCache.getMany([geneId], async () => {
+      const xml = await this.getText('efetch.fcgi', {
+        db: 'gene',
+        id: geneId,
+        retmode: 'xml',
+      });
+      const location = parseGeneXmlLocation(xml, (source, cause) =>
+        this.invalidPayload(source, cause),
+      );
+      return location ? new Map([[geneId, location]]) : new Map();
     });
-    let parsedXml: unknown;
-    try {
-      parsedXml = entrezGeneXmlParser.parse(xml);
-    } catch (error) {
-      throw this.invalidPayload('EFetch Gene XML', error);
-    }
-    const parsed = entrezGeneXmlSchema.safeParse(parsedXml);
-    if (!parsed.success)
-      throw this.invalidPayload('EFetch Gene XML', parsed.error);
-    const genes = parsed.data['Entrezgene-Set'].Entrezgene;
-    const gene = Array.isArray(genes) ? genes[0] : genes;
-    if (!gene) return undefined;
-    const loci = gene.Entrezgene_locus;
-    const commentaryBlocks = loci ? (Array.isArray(loci) ? loci : [loci]) : [];
-    for (const block of commentaryBlocks) {
-      const commentaries = block['Gene-commentary'];
-      const list = Array.isArray(commentaries) ? commentaries : [commentaries];
-      for (const commentary of list) {
-        if (!commentary) continue;
-        const type = geneXmlTypeValue(commentary['Gene-commentary_type']);
-        if (type !== 'genomic') continue;
-        const accessionBase = commentary['Gene-commentary_accession'];
-        if (!accessionBase) continue;
-        const version = commentary['Gene-commentary_version'];
-        const accession = version
-          ? `${accessionBase}.${version}`
-          : accessionBase;
-        const seqLoc = commentary['Gene-commentary_seqs']?.['Seq-loc'];
-        const seqLocs = Array.isArray(seqLoc) ? seqLoc : seqLoc ? [seqLoc] : [];
-        for (const loc of seqLocs) {
-          const interval = loc['Seq-loc_int']?.['Seq-interval'];
-          const intervals = Array.isArray(interval)
-            ? interval
-            : interval
-              ? [interval]
-              : [];
-          const first = intervals[0];
-          if (!first) continue;
-          const start =
-            Math.min(first['Seq-interval_from'], first['Seq-interval_to']) + 1;
-          const stop =
-            Math.max(first['Seq-interval_from'], first['Seq-interval_to']) + 1;
-          const strandValue =
-            first['Seq-interval_strand']?.['Na-strand']?.['@_value'];
-          return {
-            accession,
-            start,
-            stop,
-            strand:
-              strandValue === 'minus'
-                ? 'reverse'
-                : strandValue === 'plus'
-                  ? 'forward'
-                  : 'unknown',
-          };
-        }
-      }
-    }
-    return undefined;
+    return result.get(geneId);
   }
 
-  async getTaxonomy(taxId: number) {
-    const xml = await this.getText('efetch.fcgi', {
-      db: 'taxonomy',
-      id: taxId,
-      retmode: 'xml',
+  async getTaxonomy(taxId: number): Promise<ReturnType<typeof parseTaxonomy>> {
+    const result = await this.taxonomyCache.getMany([taxId], async () => {
+      const xml = await this.getText('efetch.fcgi', {
+        db: 'taxonomy',
+        id: taxId,
+        retmode: 'xml',
+      });
+      return new Map([
+        [
+          taxId,
+          parseTaxonomy(xml, (source, cause) =>
+            this.invalidPayload(source, cause),
+          ),
+        ],
+      ]);
     });
-    let parsedXml: unknown;
-    try {
-      parsedXml = xmlParser.parse(xml);
-    } catch (error) {
-      throw this.invalidPayload('EFetch taxonomy XML', error);
-    }
-    const parsed = ncbiTaxonomySchema.safeParse(parsedXml);
-    if (!parsed.success)
-      throw this.invalidPayload('EFetch taxonomy XML', parsed.error);
-    const taxon = parsed.data.TaxaSet.Taxon;
-    const nodes = taxon.LineageEx?.Taxon;
-    const lineage =
-      nodes === undefined ? [] : Array.isArray(nodes) ? nodes : [nodes];
-    return {
-      taxonomicClass: lineage.find((node) => node.Rank === 'class')
-        ?.ScientificName,
-      taxonomicOrder: lineage.find((node) => node.Rank === 'order')
-        ?.ScientificName,
-    };
+    return { ...result.get(taxId)! };
   }
 
   private async fetchGeneSummaries(ids: string[]) {
+    return this.geneSummaryCache.getMany(ids, (missingIds) =>
+      this.fetchGeneSummaryBatch(missingIds),
+    );
+  }
+
+  private async fetchGeneSummaryBatch(ids: string[]) {
     const payload = await this.getJson('esummary.fcgi', {
       db: 'gene',
       id: ids.join(','),
@@ -668,10 +779,7 @@ export class NcbiGeneDatabase extends GeneDatabase {
   }
 
   private async getJson(path: string, params: Record<string, string | number>) {
-    await this.limiter.acquire();
-    const response = await this.client.get<unknown>(`${this.baseUrl}/${path}`, {
-      params: this.withCommonParams(params),
-      timeout: this.timeoutMs,
+    const response = await this.request<unknown>(path, params, {
       headers: { Accept: 'application/json' },
     });
     if (typeof response.data === 'string') {
@@ -685,10 +793,7 @@ export class NcbiGeneDatabase extends GeneDatabase {
   }
 
   private async getText(path: string, params: Record<string, string | number>) {
-    await this.limiter.acquire();
-    const response = await this.client.get<string>(`${this.baseUrl}/${path}`, {
-      params: this.withCommonParams(params),
-      timeout: this.timeoutMs,
+    const response = await this.request<string>(path, params, {
       responseType: 'text',
       transformResponse: [(data: string) => data],
       headers: { Accept: 'text/plain, application/xml' },
@@ -698,6 +803,63 @@ export class NcbiGeneDatabase extends GeneDatabase {
       : String(response.data);
   }
 
+  private async request<T>(
+    path: string,
+    params: Record<string, string | number>,
+    config: AxiosRequestConfig,
+  ) {
+    for (let attempt = 0; ; attempt += 1) {
+      await this.limiter.acquire();
+      try {
+        return await this.client.get<T>(`${this.baseUrl}/${path}`, {
+          ...config,
+          params: this.withCommonParams(params),
+          timeout: this.timeoutMs,
+        });
+      } catch (error) {
+        if (!axios.isAxiosError(error) || axios.isCancel(error)) throw error;
+        const status = error.response?.status;
+        const transient =
+          status === undefined
+            ? [
+                'ERR_NETWORK',
+                'ECONNABORTED',
+                'ETIMEDOUT',
+                'ECONNRESET',
+                'EPIPE',
+                'EAI_AGAIN',
+              ].includes(error.code ?? '')
+            : [429, 500, 502, 503, 504].includes(status);
+        if (!transient) throw error;
+        const backoff =
+          Math.min(8_000, 500 * 2 ** attempt) + Math.random() * 250;
+        const retryAfter = this.retryAfterMs(
+          error.response?.headers?.['retry-after'],
+        );
+        const retryAt =
+          status === 429 && retryAfter !== undefined
+            ? this.now() + retryAfter
+            : undefined;
+        const delay = retryAt ? Math.max(0, retryAt - this.now()) : backoff;
+        if (status === 429 && retryAt !== undefined) {
+          this.limiter.pauseUntil(retryAt);
+        }
+        // A long server-directed wait is returned to the caller as a typed failure.
+        if (attempt >= this.maxRetries || delay > 30_000) throw error;
+        if (status !== 429 || retryAt === undefined) await this.sleep(delay);
+      }
+    }
+  }
+
+  private retryAfterMs(header: unknown): number | undefined {
+    if (header == null) return undefined;
+    const value = String(header).trim();
+    const milliseconds = /^\d+(\.\d+)?$/.test(value)
+      ? Number(value) * 1_000
+      : Math.max(0, Date.parse(value) - this.now());
+    return Number.isFinite(milliseconds) ? milliseconds : undefined;
+  }
+
   private withCommonParams(params: Record<string, string | number>) {
     return {
       ...params,
@@ -705,133 +867,6 @@ export class NcbiGeneDatabase extends GeneDatabase {
       ...(this.email ? { email: this.email } : {}),
       ...(this.apiKey ? { api_key: this.apiKey } : {}),
     };
-  }
-
-  private parseFasta(raw: string, source: string): FastaRecord {
-    const normalized = raw.trim();
-    const match = /^>([^\r\n]+)\r?\n([\s\S]+)$/.exec(normalized);
-    if (!match)
-      throw this.invalidPayload(
-        source,
-        new Error('Expected a FASTA header followed by sequence data.'),
-      );
-    const title = match[1]!.trim();
-    const sequence = match[2]!.replace(/\s+/g, '').toUpperCase();
-    if (!sequence || !/^[ACGTURYSWKMBDHVN*.-]+$/.test(sequence)) {
-      throw this.invalidPayload(
-        source,
-        new Error('FASTA sequence is empty or contains invalid symbols.'),
-      );
-    }
-    const accessionToken = title
-      .split(/\s+/, 1)[0]!
-      .replace(/^[^|]*\|([^|]+)\|$/, '$1');
-    const accession =
-      /^([^:]+):c?\d+-\d+$/.exec(accessionToken)?.[1] ?? accessionToken;
-    const fasta = `>${title}\n${sequence}`;
-    return {
-      accession,
-      ...(title.length > accession.length ? { title } : {}),
-      sequence,
-      fasta,
-    };
-  }
-
-  private mapGenBankRecord(xml: string): GeneTranscript {
-    let parsedXml: unknown;
-    try {
-      parsedXml = xmlParser.parse(xml);
-    } catch (error) {
-      throw this.invalidPayload('EFetch GenBank XML', error);
-    }
-    const root = genBankXmlSchema.safeParse(parsedXml);
-    if (!root.success)
-      throw this.invalidPayload('EFetch GenBank XML', root.error);
-    const entries = Array.isArray(root.data.GBSet.GBSeq)
-      ? root.data.GBSet.GBSeq
-      : [root.data.GBSet.GBSeq];
-    if (entries.length !== 1) {
-      throw this.invalidPayload(
-        'EFetch GenBank XML',
-        new Error(`Expected one GBSeq record, received ${entries.length}.`),
-      );
-    }
-    const recordResult = genBankRecordSchema.safeParse(entries[0]);
-    if (!recordResult.success)
-      throw this.invalidPayload('EFetch GenBank record', recordResult.error);
-    const record = recordResult.data;
-    const accession =
-      record['GBSeq_accession-version'] ??
-      record['GBSeq_primary-accession'] ??
-      record.GBSeq_locus;
-    const sequence = record.GBSeq_sequence?.replace(/\s+/g, '').toUpperCase();
-    if (!accession || !sequence) {
-      throw this.invalidPayload(
-        'EFetch GenBank record',
-        new Error(
-          'The record is missing its accession or nucleotide sequence.',
-        ),
-      );
-    }
-    const moleculeType = inferMoleculeType(record.GBSeq_moltype);
-    const fastaTitle = [accession, record.GBSeq_definition]
-      .filter(Boolean)
-      .join(' ');
-    const sequenceRecord: SequenceRecord = {
-      accession,
-      ...(record.GBSeq_definition ? { title: record.GBSeq_definition } : {}),
-      sequence,
-      moleculeType,
-      length: sequence.length,
-      fasta: `>${fastaTitle}\n${sequence}`,
-    };
-    const featuresRaw = record['GBSeq_feature-table']?.GBFeature;
-    const features =
-      featuresRaw === undefined
-        ? []
-        : Array.isArray(featuresRaw)
-          ? featuresRaw
-          : [featuresRaw];
-    const cdsFeature = features.find(
-      (feature) =>
-        typeof feature === 'object' &&
-        feature !== null &&
-        'GBFeature_key' in feature &&
-        (feature as { GBFeature_key?: unknown }).GBFeature_key === 'CDS',
-    );
-    const cdsLocation =
-      typeof cdsFeature === 'object' &&
-      cdsFeature !== null &&
-      'GBFeature_location' in cdsFeature
-        ? String(
-            (cdsFeature as { GBFeature_location: unknown }).GBFeature_location,
-          )
-        : undefined;
-    const cdsSequence = cdsLocation
-      ? extractFeatureSequence(sequence, cdsLocation)
-      : undefined;
-    const cds: SequenceRecord | undefined = cdsSequence
-      ? {
-          accession,
-          title: `${record.GBSeq_definition ?? accession} CDS`,
-          sequence: cdsSequence,
-          moleculeType: 'mRNA',
-          length: cdsSequence.length,
-          fasta: `>${accession} CDS\n${cdsSequence}`,
-        }
-      : undefined;
-    const transcript: GeneTranscript = {
-      accession,
-      ...(record.GBSeq_definition ? { title: record.GBSeq_definition } : {}),
-      moleculeType,
-      ...(record.GBSeq_length !== undefined
-        ? { length: record.GBSeq_length }
-        : {}),
-      sequence: sequenceRecord,
-      ...(moleculeType === 'mRNA' ? { mrna: sequenceRecord } : {}),
-      ...(cds ? { cds } : {}),
-    };
-    return transcript;
   }
 
   private validateSearchInput(
@@ -914,13 +949,9 @@ export class NcbiGeneDatabase extends GeneDatabase {
     }
     if (axios.isAxiosError(error)) {
       const status = error.response?.status;
-      const retryAfter = error.response?.headers?.['retry-after'];
-      const retryAfterMs =
-        retryAfter === undefined
-          ? undefined
-          : /^\d+(\.\d+)?$/.test(String(retryAfter))
-            ? Number(retryAfter) * 1_000
-            : Math.max(0, Date.parse(String(retryAfter)) - Date.now());
+      const retryAfterMs = this.retryAfterMs(
+        error.response?.headers?.['retry-after'],
+      );
       const code: ErrorCode =
         status === 429
           ? 'RATE_LIMITED'
@@ -959,9 +990,20 @@ function escapeTerm(value: string) {
   return value.replaceAll('\\', '\\\\').replaceAll('"', '\\"').trim();
 }
 
-function geneXmlTypeValue(
-  value: z.infer<typeof geneXmlTypeSchema> | undefined,
-): string | undefined {
-  if (value === undefined) return undefined;
-  return typeof value === 'string' ? value : value['@_value'];
+async function mapWithConcurrency<Input, Output>(
+  inputs: Input[],
+  concurrency: number,
+  map: (input: Input, index: number) => Promise<Output>,
+): Promise<Output[]> {
+  const results = new Array<Output>(inputs.length);
+  let nextIndex = 0;
+  await Promise.all(
+    Array.from({ length: Math.min(inputs.length, concurrency) }, async () => {
+      while (nextIndex < inputs.length) {
+        const index = nextIndex++;
+        results[index] = await map(inputs[index]!, index);
+      }
+    }),
+  );
+  return results;
 }

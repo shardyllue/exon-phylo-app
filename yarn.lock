@@ -294,9 +294,21 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@exon-phylo/bed-to-word-example@workspace:Example":
+"@exon-phylo/bed-to-word-example@workspace:Example/BedtoWord":
   version: 0.0.0-use.local
-  resolution: "@exon-phylo/bed-to-word-example@workspace:Example"
+  resolution: "@exon-phylo/bed-to-word-example@workspace:Example/BedtoWord"
+  dependencies:
+    "@exon-phylo/api": "workspace:^"
+    "@types/node": "npm:^26.6.12"
+    docx: "npm:^9.19.0"
+    tsx: "npm:^4.23.16"
+    typescript: "npm:~5.9.3"
+  languageName: unknown
+  linkType: soft
+
+"@exon-phylo/fasta-to-word-example@workspace:Example/FastaToWord":
+  version: 0.0.0-use.local
+  resolution: "@exon-phylo/fasta-to-word-example@workspace:Example/FastaToWord"
   dependencies:
     "@exon-phylo/api": "workspace:^"
     "@types/node": "npm:^26.6.12"

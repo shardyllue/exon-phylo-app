@@ -1,5 +1,5 @@
 {
-  "name": "@exon-phylo/bed-to-word-example",
+  "name": "@exon-phylo/fasta-to-word-example",
   "private": true,
   "type": "module",
   "dependencies": {
@@ -12,7 +12,7 @@
     "typescript": "~5.9.3"
   },
   "scripts": {
-    "start": "tsx BedtoWord/bed-to-word.ts",
+    "start": "tsx fasta-to-word.ts",
     "typecheck": "tsc --noEmit"
   }
 }

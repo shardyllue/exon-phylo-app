@@ -1,6 +1,14 @@
-import type { ApiResult, ErrorCode, ResultMetadata } from '../types/index.js';
+import type {
+  ApiResult,
+  ErrorCode,
+  ResultMetadata,
+} from '../../types/index.js';
 
-export type { ApiResult, ErrorCode, ResultMetadata } from '../types/index.js';
+export type {
+  ApiResult,
+  ErrorCode,
+  ResultMetadata,
+} from '../../types/index.js';
 
 export function success<T>(data: T, metadata: ResultMetadata): ApiResult<T> {
   return { ok: true, data, metadata };
