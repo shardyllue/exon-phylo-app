@@ -1,18 +1,5 @@
 @import 'tailwindcss';
 
-:root {
-  font-family:
-    var(--bs-font-sans-serif),
-    system-ui,
-    -apple-system,
-    'Segoe UI',
-    sans-serif;
-  font-synthesis: none;
-  text-rendering: optimizeLegibility;
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
-}
-
 html,
 body,
 #root {
@@ -23,5 +10,4 @@ body,
 
 body {
   min-width: 320px;
-  background-color: #20262d;
 }

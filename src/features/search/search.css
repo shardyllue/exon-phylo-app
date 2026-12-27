@@ -1,0 +1,100 @@
+.gene-input {
+  display: block;
+  width: 100%;
+  min-height: 255px;
+  resize: vertical;
+  padding: 14px 16px;
+  border: 1px solid #39414b;
+  border-radius: 8px;
+  outline: none;
+  background: var(--surface-inset);
+  color: #d8e2e9;
+  font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', monospace;
+  font-size: 0.81rem;
+  line-height: 1.7;
+  tab-size: 2;
+}
+
+.gene-input:focus {
+  border-color: #5e9e7e;
+  box-shadow: 0 0 0 3px rgb(93 163 125 / 13%);
+}
+
+.gene-input:disabled {
+  opacity: 0.75;
+}
+
+.panel-footer {
+  flex-wrap: wrap;
+  margin-top: 15px;
+}
+
+.panel-footer code {
+  color: #8fd5b0;
+  font-size: 0.76rem;
+}
+
+.search-panel-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.search-button {
+  border-color: #48a77a;
+  background: #3c9d6d;
+  color: #fff;
+  font-size: 0.81rem;
+}
+
+.search-button:hover:not(:disabled) {
+  border-color: #64bf91;
+  background: #49aa79;
+  transform: translateY(-1px);
+}
+
+.stop-search-button {
+  border-color: #704b48;
+  background: #3b2928;
+  color: #ffb0a7;
+}
+
+.stop-search-button:hover:not(:disabled) {
+  border-color: #9b625b;
+  background: #49312f;
+}
+
+.error-message {
+  color: var(--danger);
+}
+
+.global-error {
+  margin: 13px 0 0;
+  font-size: 0.81rem;
+}
+
+@media (max-width: 680px) {
+  .gene-input {
+    min-height: 240px;
+    padding: 11px;
+    font-size: 0.73rem;
+  }
+
+  .panel-footer {
+    align-items: stretch;
+    gap: 12px;
+  }
+
+  .panel-footer > span,
+  .search-button {
+    width: 100%;
+  }
+
+  .stop-search-button {
+    width: 100%;
+  }
+
+  .search-button {
+    min-height: 44px;
+  }
+}

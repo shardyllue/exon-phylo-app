@@ -1,0 +1,167 @@
+.record-group {
+  margin-top: 10px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: #1b2026;
+  color: #cbd4dc;
+  font-size: 0.75rem;
+}
+
+.record-group > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 11px 13px;
+  cursor: pointer;
+  list-style-position: inside;
+}
+
+.record-group > summary {
+  font-weight: 700;
+}
+
+.record-group > summary span {
+  padding: 2px 7px;
+  border-radius: 10px;
+  background: #29343b;
+  color: #b6c5ce;
+  font-size: 0.66rem;
+}
+
+.record-group.is-success > summary span {
+  background: #24382d;
+  color: #9ddbb7;
+}
+
+.record-group.is-failure > summary span {
+  background: #4b3230;
+  color: #ffaaa0;
+}
+
+.record-group-list {
+  display: grid;
+  gap: 7px;
+  max-height: 420px;
+  overflow-y: auto;
+  padding: 0 9px 9px;
+  scrollbar-color: #56616d #1b2026;
+  scrollbar-width: thin;
+}
+
+.record-item {
+  overflow: hidden;
+  border: 1px solid #343c46;
+  border-radius: 6px;
+  background: #20262d;
+}
+
+.record-item-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+}
+
+.record-item-label {
+  display: grid;
+  min-width: 0;
+  gap: 4px;
+}
+
+.record-item-label > span:first-child {
+  overflow-wrap: anywhere;
+}
+
+.record-summary-info {
+  color: #87939e;
+  font-size: 0.68rem;
+}
+
+.record-toggle-button {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 6px;
+  min-height: 30px;
+  padding: 5px 8px;
+  border: 1px solid #46515e;
+  border-radius: 5px;
+  background: #292f37;
+  color: #cbd4dc;
+  font-size: 0.67rem;
+}
+
+.record-toggle-button:hover {
+  border-color: #5e9e7e;
+  color: #a6e0bf;
+}
+
+.record-toggle-button > span {
+  color: var(--accent);
+  font-size: 0.9rem;
+  line-height: 1;
+}
+
+.record-item-content {
+  display: grid;
+  gap: 10px;
+  padding: 0 13px 13px;
+}
+
+.record-message,
+.record-group-empty {
+  margin: 0;
+}
+
+.cds-lines {
+  display: grid;
+  max-height: 260px;
+  overflow: auto;
+  border-top: 1px solid #343c46;
+  scrollbar-color: #56616d #20262d;
+  scrollbar-width: thin;
+}
+
+.cds-line {
+  padding: 8px 0;
+  border-bottom: 1px solid #303842;
+}
+
+.cds-line:last-child {
+  border-bottom: 0;
+}
+
+.cds-line code {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: #9ddbb7;
+  font-size: 0.7rem;
+  line-height: 1.55;
+}
+
+.copy-cds-button {
+  align-self: start;
+  padding: 5px 8px;
+  border: 1px solid #46515e;
+  border-radius: 5px;
+  background: #292f37;
+  color: #cbd4dc;
+  font-size: 0.65rem;
+}
+
+.copy-cds-button:hover {
+  border-color: #5e9e7e;
+  color: #a6e0bf;
+}
+
+.record-message {
+  color: #e9a99f;
+}
+
+.record-group-empty {
+  padding: 0 13px 12px 30px;
+  color: #8995a1;
+}

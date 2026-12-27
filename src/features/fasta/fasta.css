@@ -1,0 +1,69 @@
+.fasta-list {
+  display: grid;
+  gap: 10px;
+}
+
+.fasta-record {
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: #1b2026;
+}
+
+.fasta-record-heading {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 11px 13px;
+  border-bottom: 1px solid #303842;
+  background: #252b33;
+}
+
+.record-index {
+  color: #6fbd96;
+  font-family: 'SFMono-Regular', Consolas, monospace;
+  font-size: 0.68rem;
+  font-weight: 700;
+}
+
+.fasta-record-heading h3 {
+  margin: 0;
+  color: #dce3e9;
+  font-size: 0.77rem;
+  font-weight: 650;
+}
+
+.fasta-record-heading h3 span {
+  color: #78838e;
+}
+
+.fasta-record-heading p {
+  margin: 4px 0 0;
+  color: #8995a1;
+  font-size: 0.67rem;
+}
+
+.fasta-sequence {
+  max-height: 230px;
+  overflow: auto;
+  margin: 0;
+  padding: 13px;
+  color: #a9d3bb;
+  font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', monospace;
+  font-size: 0.7rem;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.fasta-sequence::first-line {
+  color: #81caa2;
+  font-weight: 700;
+}
+
+@media (max-width: 680px) {
+  .fasta-sequence {
+    max-height: 190px;
+    font-size: 0.65rem;
+  }
+}

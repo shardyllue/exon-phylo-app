@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
+    "build:webview": "tsc -b && vite build --base=./",
     "preview": "vite preview",
     "lint": "eslint .",
     "format": "prettier --write .",
@@ -13,7 +14,11 @@
     "typecheck": "tsc -b --pretty"
   },
   "dependencies": {
+    "@exon-phylo/api": "link:../api",
     "bootstrap": "^5.3.8",
+    "docx": "^9.21.0",
+    "html2canvas": "^1.4.1",
+    "jspdf": "^4.2.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },
