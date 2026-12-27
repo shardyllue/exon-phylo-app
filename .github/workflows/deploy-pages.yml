@@ -22,26 +22,46 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - name: Check out repository
+      - name: Check out app
         uses: actions/checkout@v4
+        with:
+          path: app
+
+      - name: Check out API
+        uses: actions/checkout@v4
+        with:
+          ref: api
+          path: api
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: yarn
-          cache-dependency-path: yarn.lock
+          cache-dependency-path: |
+            app/yarn.lock
+            api/yarn.lock
 
-      - name: Install dependencies
+      - name: Install API dependencies
+        working-directory: api
+        run: corepack yarn install --immutable
+
+      - name: Build API
+        working-directory: api
+        run: corepack yarn build
+
+      - name: Install app dependencies
+        working-directory: app
         run: yarn install --frozen-lockfile
 
       - name: Build app
+        working-directory: app
         run: yarn build
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
         with:
-          path: dist
+          path: app/dist
 
   deploy:
     environment:
