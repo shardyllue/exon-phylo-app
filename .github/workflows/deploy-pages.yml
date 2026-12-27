@@ -37,10 +37,6 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: yarn
-          cache-dependency-path: |
-            app/yarn.lock
-            api/yarn.lock
 
       - name: Install API dependencies
         working-directory: api
