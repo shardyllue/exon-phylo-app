@@ -4,36 +4,37 @@ import {
   ResultsPanel,
   type ResultStatusProps,
 } from '../../components/ResultsPanel';
-import type { BedResultItem, BedRow } from '../search/types';
+import type { BedResultItem } from '../search/types';
 import { downloadBedText, downloadBedWord } from './bedExport';
 import './bed.css';
 
 interface BedResultsPanelProps extends ResultStatusProps {
-  bedRows: BedRow[];
   items: BedResultItem[];
   onExport: (download: () => Promise<void>, format: string) => void;
 }
 
 export function BedResultsPanel({
-  bedRows,
   items,
   onExport,
   ...status
 }: BedResultsPanelProps) {
+  const cdsLineCount = items.reduce(
+    (count, item) => count + item.cdsLines.length,
+    0,
+  );
+
   return (
     <ResultsPanel
       {...status}
       kind="bed"
       title="Получение BED-формата"
-      subtitle="Геномные координаты CDS · BED12 · начало с нуля"
-      badge={`${bedRows.length} записей`}
-      hasResults={bedRows.length > 0}
+      subtitle="Строки CDS в формате API · таб-разделители"
+      badge={`${cdsLineCount} записей`}
+      hasResults={cdsLineCount > 0}
       successfulCount={items.filter((item) => item.succeeded).length}
       failedCount={items.filter((item) => !item.succeeded).length}
-      onWord={() =>
-        onExport(() => downloadBedWord(bedRows, status.issues), 'Word BED')
-      }
-      onText={() => downloadBedText(bedRows)}
+      onWord={() => onExport(() => downloadBedWord(items), 'Word BED')}
+      onText={() => downloadBedText(items)}
     >
       {items.length > 0 ? (
         <>

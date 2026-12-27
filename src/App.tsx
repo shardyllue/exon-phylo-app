@@ -7,7 +7,6 @@ import { useGeneSearch } from './features/search/useGeneSearch';
 
 function App() {
   const {
-    bedRows,
     fastaEntries,
     bedItems,
     fastaItems,
@@ -73,7 +72,6 @@ function App() {
       {progress && (
         <>
           <BedResultsPanel
-            bedRows={bedRows}
             items={bedItems}
             issues={bedIssues}
             collapsed={bedCollapsed}
