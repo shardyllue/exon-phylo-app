@@ -3,7 +3,6 @@ import {
   NcbiExon,
   type GeneCdsBed,
   type GeneSearchHit,
-  type SequenceRecord,
 } from '@exon-phylo/api';
 import { parseSearchInput, type SearchInput } from './parseSearchInput';
 import type {
@@ -30,6 +29,7 @@ export function useGeneSearch() {
   const [fastaIssues, setFastaIssues] = useState<SearchIssue[]>([]);
   const [progress, setProgress] = useState<ProgressState | null>(null);
   const [foundIdCount, setFoundIdCount] = useState(0);
+  const [searchComplete, setSearchComplete] = useState(false);
   const [error, setError] = useState('');
   const [isSearching, setIsSearching] = useState(false);
   const searchStartedAt = useRef(0);
@@ -61,6 +61,7 @@ export function useGeneSearch() {
     setBedIssues([]);
     setFastaIssues([]);
     setFoundIdCount(0);
+    setSearchComplete(false);
 
     let entries: SearchInput[];
     try {
@@ -91,6 +92,7 @@ export function useGeneSearch() {
     const foundBedIssues: SearchIssue[] = [];
     const foundFastaIssues: SearchIssue[] = [];
     let totalIds = 0;
+    let completed = false;
 
     try {
       for (const [index, entry] of entries.entries()) {
@@ -161,6 +163,7 @@ export function useGeneSearch() {
 
         setProgress({ ...progressFor(index + 1), current: queryLabel });
       }
+      completed = !stopRequested.current;
     } catch (searchError) {
       setError(
         searchError instanceof Error
@@ -168,6 +171,7 @@ export function useGeneSearch() {
           : 'Не удалось выполнить поиск.',
       );
     } finally {
+      setSearchComplete(completed);
       setIsSearching(false);
       setProgress((current) =>
         current
@@ -227,21 +231,35 @@ export function useGeneSearch() {
           }
         }
 
-        if (result.fasta.ok === false) {
-          fastaMessages.push(
-            `${result.fasta.error.code}: ${result.fasta.error.message}`,
+        try {
+          const proteinResult = await exon.getGeneProteinFasta(
+            candidate.id,
+            true,
+            entry.gene,
           );
-        } else {
-          fastaEntry = {
-            organism: entry.organism,
-            gene: entry.gene,
-            title: withGeneNumber(result.fasta.data, entry.gene, geneIndex + 1),
-            accession: result.fasta.data.accession,
-            sequence: result.fasta.data.sequence,
-          };
-          if (result.fasta.metadata.warnings?.length) {
-            fastaMessages.push(...result.fasta.metadata.warnings);
+          if (proteinResult.ok === false) {
+            fastaMessages.push(
+              `${proteinResult.error.code}: ${proteinResult.error.message}`,
+            );
+          } else {
+            const protein = proteinResult.data[0];
+            if (!protein) {
+              fastaMessages.push('Для записи не найдена белковая FASTA.');
+            } else {
+              fastaEntry = {
+                organism: entry.organism,
+                gene: entry.gene,
+                title: protein.title ?? protein.accession,
+                accession: protein.accession,
+                sequence: protein.sequence,
+              };
+              if (proteinResult.metadata.warnings?.length) {
+                fastaMessages.push(...proteinResult.metadata.warnings);
+              }
+            }
           }
+        } catch (proteinError) {
+          fastaMessages.push(errorMessage(proteinError));
         }
 
         foundBedItems.push({
@@ -321,6 +339,7 @@ export function useGeneSearch() {
     fastaIssues,
     progress: progress ? describeProgress(progress, isSearching) : null,
     foundIdCount,
+    searchComplete,
     error,
     setError,
     isSearching,
@@ -380,18 +399,6 @@ function taxonomicTitle(
   number: number,
 ): string {
   return `НеизвестныйКласс_НеизвестныйОтряд_${organism.replaceAll(' ', '_')}_${gene}${number}`;
-}
-
-function withGeneNumber(
-  record: SequenceRecord,
-  gene: string,
-  number: number,
-): string {
-  const title = record.title ?? record.accession;
-  const taxonomicPrefix = title.slice(0, title.lastIndexOf('_'));
-  return taxonomicPrefix
-    ? `${taxonomicPrefix}_${gene}${number}`
-    : `${title}_${gene}${number}`;
 }
 
 function errorMessage(error: unknown): string {

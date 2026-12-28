@@ -1,0 +1,196 @@
+.alignment-content {
+  display: grid;
+  gap: 12px;
+}
+
+.alignment-options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.alignment-field {
+  display: grid;
+  gap: 7px;
+  color: #c4cdd5;
+  font-size: 0.76rem;
+  font-weight: 650;
+}
+
+.alignment-field input,
+.alignment-field select {
+  min-width: 0;
+  min-height: 40px;
+  padding: 8px 11px;
+  border: 1px solid #46515e;
+  border-radius: 7px;
+  background: #191e24;
+  color: #e8edf2;
+  font: inherit;
+}
+
+.alignment-submit-row {
+  display: flex;
+  gap: 9px;
+}
+
+.alignment-field input:disabled,
+.alignment-field select:disabled {
+  opacity: 0.7;
+}
+
+.alignment-checkbox {
+  display: flex;
+  align-items: center;
+  align-self: end;
+  gap: 9px;
+  min-height: 40px;
+  color: #c4cdd5;
+  font-size: 0.76rem;
+  font-weight: 650;
+}
+
+.alignment-checkbox input {
+  width: 16px;
+  height: 16px;
+  accent-color: #70c5a0;
+}
+
+.alignment-progress {
+  display: grid;
+  gap: 9px;
+  padding: 13px;
+  border: 1px solid #303943;
+  border-radius: 7px;
+  background: #1b2026;
+}
+
+.alignment-progress-heading,
+.alignment-progress-caption {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.alignment-progress-heading {
+  color: #d6dee5;
+  font-size: 0.78rem;
+  font-weight: 650;
+}
+
+.alignment-progress-track {
+  height: 7px;
+  overflow: hidden;
+  border-radius: 8px;
+  background: #303943;
+}
+
+.alignment-progress-track > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #43ae7d, #83d5aa);
+  transition: width 350ms ease;
+}
+
+.alignment-progress-caption,
+.alignment-status-message {
+  margin: 0;
+  color: #99a4b0;
+  font-size: 0.68rem;
+}
+
+.alignment-error {
+  margin: 0;
+  color: #ffaaa0;
+  font-size: 0.78rem;
+}
+
+.alignment-downloads {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.alignment-result {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  padding: 13px;
+  border: 1px solid #303943;
+  border-radius: 7px;
+  background: #1b2026;
+}
+
+.alignment-result summary {
+  width: fit-content;
+  cursor: pointer;
+  margin: 0;
+  color: #d6dee5;
+  font-size: 0.78rem;
+  font-weight: 650;
+}
+
+.alignment-result[open] summary {
+  margin-bottom: 8px;
+}
+
+.alignment-result pre {
+  max-height: 360px;
+  overflow: auto;
+  margin: 0;
+  color: #a9d3bb;
+  font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', monospace;
+  font-size: 0.7rem;
+  line-height: 1.6;
+  white-space: pre;
+}
+
+.tree-visualization {
+  max-height: 620px;
+  overflow: auto;
+  border: 1px solid #303943;
+  border-radius: 6px;
+  background: #ffffff;
+}
+
+.tree-svg {
+  display: block;
+  min-width: 100%;
+  min-height: 180px;
+}
+
+.tree-panel-content {
+  display: grid;
+  gap: 12px;
+}
+
+.tree-outgroup-field {
+  max-width: 420px;
+}
+
+.tree-newick-result {
+  margin-top: 4px;
+}
+
+@media (max-width: 680px) {
+  .alignment-options {
+    grid-template-columns: 1fr;
+  }
+
+  .alignment-submit-row {
+    flex-direction: column;
+  }
+
+  .alignment-progress-caption {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .alignment-downloads {
+    display: grid;
+    grid-template-columns: 1fr;
+  }
+}

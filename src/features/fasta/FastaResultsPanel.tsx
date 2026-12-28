@@ -11,12 +11,16 @@ import './fasta.css';
 interface FastaResultsPanelProps extends ResultStatusProps {
   fastaEntries: FastaEntry[];
   items: FastaResultItem[];
+  canAlign: boolean;
+  onAlign: () => void;
   onExport: (download: () => Promise<void>, format: string) => void;
 }
 
 export function FastaResultsPanel({
   fastaEntries,
   items,
+  canAlign,
+  onAlign,
   onExport,
   ...status
 }: FastaResultsPanelProps) {
@@ -24,8 +28,8 @@ export function FastaResultsPanel({
     <ResultsPanel
       {...status}
       kind="fasta"
-      title="Получение FASTA"
-      subtitle="Заголовок и нуклеотидная последовательность"
+      title="Получение FastaProtein"
+      subtitle="Заголовок и аминокислотная последовательность из NCBI"
       badge={`${fastaEntries.length} записей`}
       hasResults={fastaEntries.length > 0}
       successfulCount={items.filter((item) => item.succeeded).length}
@@ -37,6 +41,26 @@ export function FastaResultsPanel({
         )
       }
       onText={() => downloadFastaText(fastaEntries)}
+      topAction={
+        <button
+          className="action-button primary-action align-compact-button"
+          type="button"
+          disabled={!canAlign}
+          onClick={onAlign}
+        >
+          Выровнять
+        </button>
+      }
+      bottomAction={
+        <button
+          className="action-button primary-action align-wide-button"
+          type="button"
+          disabled={!canAlign}
+          onClick={onAlign}
+        >
+          Выровнять последовательности
+        </button>
+      }
     >
       {items.length > 0 ? (
         <>

@@ -21,6 +21,8 @@ interface ResultsPanelProps extends ResultStatusProps {
   onWord: () => void;
   onText: () => void;
   children: ReactNode;
+  topAction?: ReactNode;
+  bottomAction?: ReactNode;
 }
 
 export function ResultsPanel({
@@ -38,6 +40,8 @@ export function ResultsPanel({
   onWord,
   onText,
   isExporting,
+  topAction,
+  bottomAction,
   children,
 }: ResultsPanelProps) {
   const panelId = `${kind}-panel-content`;
@@ -62,6 +66,7 @@ export function ResultsPanel({
         </div>
         <div className="panel-controls">
           <span className="result-count">{badge}</span>
+          {collapsed && topAction}
           <button
             className="icon-button collapse-button"
             type="button"
@@ -109,6 +114,9 @@ export function ResultsPanel({
               <span>Успешно: {successfulCount ?? 0}</span>
               <span>Неуспешно: {failedCount ?? 0}</span>
             </div>
+          )}
+          {bottomAction && (
+            <div className="panel-bottom-action">{bottomAction}</div>
           )}
         </div>
       )}

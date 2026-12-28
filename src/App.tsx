@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import './App.css';
+import { AlignmentPanel } from './features/alignment/AlignmentPanel';
 import { BedResultsPanel } from './features/bed/BedResultsPanel';
 import { FastaResultsPanel } from './features/fasta/FastaResultsPanel';
 import { SearchPanel } from './features/search/SearchPanel';
@@ -13,6 +14,7 @@ function App() {
     bedIssues,
     fastaIssues,
     progress,
+    searchComplete,
     foundIdCount,
     error,
     setError,
@@ -24,8 +26,11 @@ function App() {
   const [bedCollapsed, setBedCollapsed] = useState(false);
   const [fastaCollapsed, setFastaCollapsed] = useState(false);
   const [searchCollapsed, setSearchCollapsed] = useState(false);
+  const [alignmentOpen, setAlignmentOpen] = useState(false);
+  const [alignmentCollapsed, setAlignmentCollapsed] = useState(false);
 
   const handleSearch = (input: string) => {
+    setAlignmentOpen(false);
     setBedCollapsed(false);
     setFastaCollapsed(false);
     setSearchCollapsed(true);
@@ -91,8 +96,26 @@ function App() {
             progress={progress}
             isExporting={isExporting}
             onExport={handleExport}
+            canAlign={
+              searchComplete &&
+              !isSearching &&
+              fastaEntries.length >= 2 &&
+              fastaEntries.length <= 500
+            }
+            onAlign={() => {
+              setAlignmentOpen(true);
+              setAlignmentCollapsed(false);
+            }}
           />
         </>
+      )}
+
+      {alignmentOpen && (
+        <AlignmentPanel
+          sequences={fastaEntries}
+          collapsed={alignmentCollapsed}
+          onToggle={() => setAlignmentCollapsed((collapsed) => !collapsed)}
+        />
       )}
 
       <footer className="page-footer">

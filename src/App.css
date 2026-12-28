@@ -312,6 +312,21 @@ textarea:focus-visible {
   margin-bottom: 13px;
 }
 
+.align-compact-button {
+  min-height: 34px;
+  padding: 6px 10px;
+  white-space: nowrap;
+}
+
+.panel-bottom-action {
+  margin-top: 15px;
+}
+
+.align-wide-button {
+  width: 100%;
+  min-height: 42px;
+}
+
 .action-button {
   min-height: 34px;
   padding: 7px 11px;
@@ -462,6 +477,10 @@ textarea:focus-visible {
   .panel-controls {
     width: 100%;
     justify-content: space-between;
+  }
+
+  .align-compact-button {
+    width: auto;
   }
 
   .collapse-label {

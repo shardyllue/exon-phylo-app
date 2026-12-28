@@ -15,6 +15,7 @@
   },
   "dependencies": {
     "@exon-phylo/api": "link:../api",
+    "@holmrenser/nj": "0.1.0",
     "bootstrap": "^5.3.8",
     "docx": "^9.21.0",
     "html2canvas": "^1.4.1",

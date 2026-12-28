@@ -240,6 +240,11 @@
   version "0.0.0"
   uid ""
 
+"@holmrenser/nj@0.1.0":
+  version "0.1.0"
+  resolved "https://registry.yarnpkg.com/@holmrenser/nj/-/nj-0.1.0.tgz#5e0ae761fd412665ddf15eae2109daef4ab22b35"
+  integrity sha512-lt82ZE62fNioi9hO7p6i0bKGXnGDJCEGo/xs+lZFhSlY2+gSoUcIvgItxKd7VndWWBqro+UDbLX3YrsMK6xisQ==
+
 "@humanfs/core@^0.19.2":
   version "0.19.2"
   resolved "https://registry.yarnpkg.com/@humanfs/core/-/core-0.19.2.tgz#a8272ca03b2acf492670222b2320b6c421bfde60"

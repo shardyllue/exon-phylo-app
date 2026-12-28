@@ -45,7 +45,7 @@ function FastaRecord({ item }: { item: FastaResultItem }) {
           <span>{item.title}</span>
           <span className="record-summary-info">
             {item.entry
-              ? `${item.entry.accession} · ${item.entry.sequence.length.toLocaleString()} нуклеотидов${item.id ? ` · Gene ID ${item.id}` : ''}`
+              ? `${item.entry.accession} · ${item.entry.sequence.length.toLocaleString()} аминокислот${item.id ? ` · Gene ID ${item.id}` : ''}`
               : `данные FASTA не получены${item.id ? ` · Gene ID ${item.id}` : ''}`}
           </span>
         </div>
