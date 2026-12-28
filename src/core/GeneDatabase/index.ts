@@ -1,7 +1,6 @@
 export { Exon } from './Exon.js';
-export { GeneDatabase, SequenceAligner } from './ports.js';
+export { GeneDatabase } from './ports.js';
 export { failure, success } from './result.js';
-export type { AlignmentResult } from './ports.js';
 export type { ApiResult, ErrorCode, ResultMetadata } from './result.js';
 export type {
   BedRecord,

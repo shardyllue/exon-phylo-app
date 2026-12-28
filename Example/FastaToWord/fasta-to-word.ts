@@ -32,8 +32,8 @@ const requestedGenes: RequestedGene[] = [
   { organism: 'Hypomesus transpacificus', gene: 'YjmC' },
   { organism: 'Ictalurus furcatus', gene: 'YjmC' },
   { organism: 'Kryptolebias marmoratus', gene: 'YjmC' },
-  { organism: 'Methanobacterium subterraneum', gene: 'ComC', limit: 1},
-  { organism: 'Methanobrevibacter acididurans', gene: 'ComC', limit: 1},
+  { organism: 'Methanobacterium subterraneum', gene: 'ComC', limit: 1 },
+  { organism: 'Methanobrevibacter acididurans', gene: 'ComC', limit: 1 },
   { organism: 'Methanobrevibacter arboriphilus', gene: 'ComC', limit: 1 },
 ];
 
@@ -83,10 +83,17 @@ for (const [index, requested] of requestedGenes.entries()) {
       continue;
     }
 
-    const allCandidates = findCandidates(search.data, requested.gene).filter(
-      (hit) =>
-        !hit.organism || organismMatches(requested.organism, hit.organism),
-    );
+    const allCandidates = [
+      ...new Map(
+        findCandidates(search.data, requested.gene)
+          .filter(
+            (hit) =>
+              !hit.organism ||
+              organismMatches(requested.organism, hit.organism),
+          )
+          .map((hit) => [hit.id, hit]),
+      ).values(),
+    ];
     if (allCandidates.length === 0) {
       reportFailure(context, 'NCBI не вернул точных совпадений');
       continue;
@@ -94,27 +101,23 @@ for (const [index, requested] of requestedGenes.entries()) {
     const candidates = requested.limit
       ? allCandidates.slice(0, requested.limit)
       : allCandidates;
-
-    const fastaResults = await mapWithConcurrency(candidates, 3, (candidate) =>
-      exon.getGeneFasta(candidate.id, true),
+    const proteins = await exon.getGeneProteinFasta(
+      candidates.map((candidate) => candidate.id),
+      true,
+      requested.gene,
     );
-    for (const [geneIndex, result] of fastaResults.entries()) {
-      const candidate = candidates[geneIndex]!;
-      if (!result.ok) {
-        reportFailure(
-          `${context} / Gene ID ${candidate.id}`,
-          `${result.error.code}: ${result.error.message}`,
-        );
-        continue;
-      }
-      reportWarnings(
-        `${context} / Gene ID ${candidate.id}`,
-        result.metadata.warnings,
+    if (!proteins.ok) {
+      reportFailure(
+        context,
+        `${proteins.error.code}: ${proteins.error.message}`,
       );
-      const record = withGeneNumber(result.data, requested.gene, geneIndex + 1);
+      continue;
+    }
+    reportWarnings(context, proteins.metadata.warnings);
+    for (const record of proteins.data) {
       fastaEntries.push(...formatFasta(record));
       console.log(
-        `[${index + 1}/${requestedGenes.length}] Добавлена FASTA-запись ${record.title}`,
+        `[${index + 1}/${requestedGenes.length}] Добавлена белковая FASTA-запись ${record.title ?? record.accession}`,
       );
     }
   } catch (error) {
@@ -184,24 +187,8 @@ function findCandidates(hits: GeneSearchHit[], term: string): GeneSearchHit[] {
   return hits.filter((hit) => exactWord.test(hit.description ?? ''));
 }
 
-function withGeneNumber(
-  record: SequenceRecord,
-  requestedGene: string,
-  geneNumber: number,
-): SequenceRecord {
-  const currentTitle =
-    record.title ?? record.fasta.slice(1).split(/\r?\n/, 1)[0] ?? '';
-  const taxonomicPrefix = currentTitle.slice(0, currentTitle.lastIndexOf('_'));
-  const title = `${taxonomicPrefix}_${requestedGene}${geneNumber}`;
-  return {
-    ...record,
-    title,
-    fasta: `>${title}\n${record.sequence}`,
-  };
-}
-
 function formatFasta(record: SequenceRecord): string[] {
-  return [`>${record.title ?? ''}`, record.sequence, ''];
+  return [record.fasta, ''];
 }
 
 async function mapWithConcurrency<Input, Output>(

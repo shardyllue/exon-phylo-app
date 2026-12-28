@@ -7,18 +7,11 @@ import type {
   SequenceRecord,
 } from './models.js';
 import type { ApiResult } from './result.js';
-import type {
-  AlignmentResult,
-  GeneDatabase,
-  SequenceAligner,
-} from './ports.js';
+import type { GeneDatabase } from './ports.js';
 
-/** Facade over provider-neutral database and optional alignment ports. */
+/** Facade over the provider-neutral gene database port. */
 export abstract class Exon {
-  protected constructor(
-    protected readonly geneDatabase: GeneDatabase,
-    protected readonly sequenceAligner?: SequenceAligner,
-  ) {}
+  protected constructor(protected readonly geneDatabase: GeneDatabase) {}
 
   searchGenes(input: GeneSearchInput): Promise<ApiResult<GeneSearchHit[]>> {
     return this.geneDatabase.searchGenes(input);
@@ -43,6 +36,24 @@ export abstract class Exon {
     return this.geneDatabase.getGeneFasta(geneId, subscribe);
   }
 
+  getGeneProteinFasta(
+    geneId: string,
+    subscribe?: boolean,
+    geneName?: string,
+  ): Promise<ApiResult<SequenceRecord[]>>;
+  getGeneProteinFasta(
+    geneIds: string[],
+    subscribe?: boolean,
+    geneName?: string,
+  ): Promise<ApiResult<SequenceRecord[]>>;
+  getGeneProteinFasta(
+    geneId: string | string[],
+    subscribe = false,
+    geneName?: string,
+  ): Promise<ApiResult<SequenceRecord[]>> {
+    return this.geneDatabase.getGeneProteinFasta(geneId, subscribe, geneName);
+  }
+
   getGeneTranscripts(geneId: string): Promise<ApiResult<GeneTranscript[]>> {
     return this.geneDatabase.getGeneTranscripts(geneId);
   }
@@ -62,20 +73,5 @@ export abstract class Exon {
     geneNumber?: number,
   ): Promise<ApiResult<GeneCdsBed | GeneCdsBed[]>> {
     return this.geneDatabase.getGeneCdsBed(geneId, geneName, geneNumber);
-  }
-
-  align(sequences: SequenceRecord[]): Promise<ApiResult<AlignmentResult>> {
-    if (!this.sequenceAligner) {
-      return Promise.resolve({
-        ok: false,
-        error: {
-          code: 'INTERNAL_ERROR',
-          message: 'No sequence alignment provider has been configured.',
-          provider: 'core',
-          requestId: 'core',
-        },
-      });
-    }
-    return this.sequenceAligner.align(sequences);
   }
 }

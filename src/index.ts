@@ -4,12 +4,7 @@ export {
   type NcbiConnectivityOptions,
   type NcbiConnectivityResult,
 } from './provider/ncbi/connectivity.js';
-export {
-  Exon,
-  GeneDatabase,
-  SequenceAligner,
-} from './core/GeneDatabase/index.js';
-export type { AlignmentResult } from './core/GeneDatabase/index.js';
+export { Exon, GeneDatabase } from './core/GeneDatabase/index.js';
 export type {
   GeneInfo,
   BedRecord,
@@ -42,3 +37,17 @@ export {
   RequestRateLimiter,
   defaultNcbiRateLimiter,
 } from './provider/ncbi/index.js';
+export { GeneAlignmentService } from './core/GeneAlignment/index.js';
+export type {
+  GeneAlignmentJob,
+  GeneAlignmentInputType,
+  GeneAlignmentStatus,
+  GeneAlignmentState,
+  GeneAlignmentStage,
+} from './core/GeneAlignment/types.js';
+export type { AlignmentFormat, AlignmentResult } from './types/alignment.js';
+export {
+  EbiGeneAlignmentService,
+  type EbiGeneAlignmentOptions,
+  type EbiMafftAlgorithm,
+} from './provider/ebi/index.js';

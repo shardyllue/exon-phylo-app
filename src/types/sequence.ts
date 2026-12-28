@@ -1,4 +1,5 @@
-export type MoleculeType = 'genomic DNA' | 'mRNA' | 'RNA' | 'unknown';
+export type MoleculeType =
+  'genomic DNA' | 'mRNA' | 'RNA' | 'protein' | 'unknown';
 
 export interface SequenceRecord {
   accession: string;

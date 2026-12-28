@@ -1,6 +1,5 @@
 import type {
   ApiResult,
-  AlignmentResult,
   GeneCdsBed,
   GeneInfo,
   GeneSearchHit,
@@ -19,6 +18,11 @@ export abstract class GeneDatabase {
     geneId: string | string[],
     subscribe?: boolean,
   ): Promise<ApiResult<SequenceRecord | SequenceRecord[]>>;
+  abstract getGeneProteinFasta(
+    geneId: string | string[],
+    subscribe?: boolean,
+    geneName?: string,
+  ): Promise<ApiResult<SequenceRecord[]>>;
   abstract getGeneTranscripts(
     geneId: string,
   ): Promise<ApiResult<GeneTranscript[]>>;
@@ -28,12 +32,3 @@ export abstract class GeneDatabase {
     geneNumber?: number,
   ): Promise<ApiResult<GeneCdsBed | GeneCdsBed[]>>;
 }
-
-/** Alignment capability boundary. No alignment algorithm is bundled here. */
-export abstract class SequenceAligner {
-  abstract align(
-    sequences: SequenceRecord[],
-  ): Promise<ApiResult<AlignmentResult>>;
-}
-
-export type { AlignmentResult } from '../../types/alignment.js';

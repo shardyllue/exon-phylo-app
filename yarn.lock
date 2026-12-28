@@ -311,12 +311,20 @@ __metadata:
   resolution: "@exon-phylo/fasta-to-word-example@workspace:Example/FastaToWord"
   dependencies:
     "@exon-phylo/api": "workspace:^"
+    "@holmrenser/nj": "npm:0.1.0"
     "@types/node": "npm:^26.6.12"
     docx: "npm:^9.19.0"
     tsx: "npm:^4.23.16"
     typescript: "npm:~5.9.3"
   languageName: unknown
   linkType: soft
+
+"@holmrenser/nj@npm:0.1.0":
+  version: 0.1.0
+  resolution: "@holmrenser/nj@npm:0.1.0"
+  checksum: 10c0/1e05029f5a1ca3671b096ca7da95fb070df0c4ade0d534155742d372b02047ea7c767dc78a7a6eec748526202145d6e63a0652a39cdb02612de2ebd371b03b1d
+  languageName: node
+  linkType: hard
 
 "@humanfs/core@npm:^0.19.2":
   version: 0.19.2

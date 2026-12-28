@@ -140,6 +140,13 @@ describe('NcbiGeneDatabase', () => {
           },
         };
       }
+      async getGeneProteinFasta(): Promise<ApiResult<SequenceRecord[]>> {
+        return {
+          ok: true,
+          data: [],
+          metadata: { provider: 'memory', requestId: 'protein-1' },
+        };
+      }
       async getGeneTranscripts(): Promise<ApiResult<GeneTranscript[]>> {
         return {
           ok: true,
@@ -175,10 +182,6 @@ describe('NcbiGeneDatabase', () => {
     expect(await exon.getGeneInfo('local:1')).toMatchObject({
       ok: false,
       error: { code: 'NOT_FOUND', provider: 'memory' },
-    });
-    expect(await exon.align([])).toMatchObject({
-      ok: false,
-      error: { code: 'INTERNAL_ERROR', provider: 'core' },
     });
   });
 
@@ -465,6 +468,230 @@ describe('NcbiGeneDatabase', () => {
     expect(result.metadata.warnings).toContain(
       'One or more transcript records have no CDS feature; CDS is omitted for those records.',
     );
+  });
+
+  it('retrieves linked protein FASTA records and preserves NCBI accessions and titles', async () => {
+    const { database, requests } = makeDatabase((_url, params) => {
+      if (params.get('rettype') === 'fasta') {
+        return '>XP_011437095.3 uncharacterized oxidoreductase YjmC [Magallana gigas]\nMQFWRRLFQISKQQSRLSL';
+      }
+      if (params.get('db') === 'gene') return geneSummary;
+      return {
+        linksets: [
+          {
+            linksetdbs: [
+              { linkname: 'gene_protein', links: ['protein-uid-1'] },
+            ],
+          },
+        ],
+      };
+    });
+
+    const result = await database.getGeneProteinFasta('7157');
+
+    expect(result).toMatchObject({
+      ok: true,
+      data: [
+        {
+          accession: 'XP_011437095.3',
+          title:
+            'XP_011437095.3 uncharacterized oxidoreductase YjmC [Magallana gigas]',
+          sequence: 'MQFWRRLFQISKQQSRLSL',
+          moleculeType: 'protein',
+          length: 19,
+          fasta:
+            '>XP_011437095.3 uncharacterized oxidoreductase YjmC [Magallana gigas]\nMQFWRRLFQISKQQSRLSL',
+        },
+      ],
+    });
+    expect(requests.map(({ params }) => params.get('db'))).toEqual([
+      'gene',
+      'protein',
+      'protein',
+    ]);
+    expect(requests[1]?.params.get('dbfrom')).toBe('gene');
+    expect(requests[2]?.params.get('rettype')).toBe('fasta');
+  });
+
+  it('rejects invalid symbols in a protein FASTA response', async () => {
+    const { database } = makeDatabase((_url, params) =>
+      params.get('rettype') === 'fasta'
+        ? '>XP_TEST.1 protein\nMPEP*123'
+        : params.get('db') === 'gene'
+          ? geneSummary
+          : {
+              linksets: [
+                {
+                  linksetdbs: [
+                    { linkname: 'gene_protein', links: ['protein-uid-1'] },
+                  ],
+                },
+              ],
+            },
+    );
+
+    const result = await database.getGeneProteinFasta('7157');
+
+    expect(result).toMatchObject({
+      ok: false,
+      error: {
+        code: 'INVALID_UPSTREAM_PAYLOAD',
+        message: expect.stringContaining('protein FASTA'),
+      },
+    });
+  });
+
+  it('returns one protein record per gene and ignores repeated or additional protein links', async () => {
+    const { database, requests } = makeDatabase((_url, params) => {
+      if (params.get('db') === 'gene') return geneSummary;
+      if (params.get('db') === 'protein' && params.get('retmode') === 'json') {
+        return {
+          linksets: [
+            {
+              linksetdbs: [
+                {
+                  linkname: 'gene_protein',
+                  links: ['protein-uid-1', 'protein-uid-1', 'protein-uid-2'],
+                },
+              ],
+            },
+          ],
+        };
+      }
+      const proteinId = params.get('id')?.replace('protein-uid-', '');
+      return `>XP_DUPLICATE_${proteinId}.1 oxidoreductase YjmC\nMPEPTIDE`;
+    });
+
+    const result = await database.getGeneProteinFasta('7157');
+
+    expect(result).toMatchObject({
+      ok: true,
+      data: [{ accession: 'XP_DUPLICATE_1.1', sequence: 'MPEPTIDE' }],
+    });
+    expect(
+      requests.filter(({ params }) => params.get('rettype') === 'fasta'),
+    ).toHaveLength(1);
+  });
+
+  it('keeps repeated gene IDs and numbers each ID by its array position', async () => {
+    const { database } = makeDatabase((_url, params) => {
+      if (params.get('db') === 'gene') {
+        const ids = params.get('id')!.split(',');
+        return {
+          result: {
+            uids: ids,
+            ...Object.fromEntries(ids.map((id) => [id, { uid: id }])),
+          },
+        };
+      }
+      if (params.get('db') === 'protein' && params.get('retmode') === 'json') {
+        return {
+          linksets: [
+            {
+              linksetdbs: [
+                {
+                  linkname: 'gene_protein',
+                  links: [`protein-${params.get('id')}`],
+                },
+              ],
+            },
+          ],
+        };
+      }
+      return '>XP_SHARED.1 oxidoreductase\nMPEPTIDE';
+    });
+
+    const result = await database.getGeneProteinFasta(['101', '202', '101']);
+
+    expect(result).toMatchObject({
+      ok: true,
+      data: [
+        { accession: 'XP_SHARED.1', sequence: 'MPEPTIDE' },
+        { accession: 'XP_SHARED.1', sequence: 'MPEPTIDE' },
+        { accession: 'XP_SHARED.1', sequence: 'MPEPTIDE' },
+      ],
+    });
+  });
+
+  it('numbers subscribed protein headers by array position and keeps the gene name', async () => {
+    const taxonomy = `<TaxaSet><Taxon><TaxId>154954</TaxId><LineageEx>
+      <Taxon><ScientificName>Actinopteri</ScientificName><Rank>class</Rank></Taxon>
+      <Taxon><ScientificName>Ophidiiformes</ScientificName><Rank>order</Rank></Taxon>
+    </LineageEx></Taxon></TaxaSet>`;
+    const { database } = makeDatabase((_url, params) => {
+      if (params.get('db') === 'gene') {
+        const ids = params.get('id')!.split(',');
+        return {
+          result: {
+            uids: ids,
+            ...Object.fromEntries(
+              ids.map((id) => [
+                id,
+                {
+                  uid: id,
+                  name: `LOC${id}`,
+                  description: 'putative oxidoreductase YjmC-like',
+                  organism: {
+                    scientificname: 'Genypterus blacodes',
+                    taxid: 154954,
+                  },
+                  genomicinfo: [],
+                },
+              ]),
+            ),
+          },
+        };
+      }
+      if (params.get('db') === 'taxonomy') return taxonomy;
+      if (params.get('db') === 'protein' && params.get('retmode') === 'json') {
+        const geneId = params.get('id');
+        return {
+          linksets: [
+            {
+              linksetdbs: [
+                { linkname: 'gene_protein', links: [`protein-${geneId}`] },
+              ],
+            },
+          ],
+        };
+      }
+      const proteinId = params.get('id')?.replace('protein-', '');
+      const sequence = proteinId === '101' ? 'MPEPTIDE' : 'MPEPTIDK';
+      return `>XP_${proteinId}.1 oxidoreductase YjmC [Genypterus blacodes]\n${sequence}`;
+    });
+
+    const result = await database.getGeneProteinFasta(
+      ['101', '202', '101'],
+      true,
+      'YjmC',
+    );
+
+    expect(result).toMatchObject({
+      ok: true,
+      data: [
+        {
+          accession: 'XP_101.1',
+          title: 'Actinopteri_Ophidiiformes_Genypterus_blacodes_YjmC1',
+          fasta:
+            '>Actinopteri_Ophidiiformes_Genypterus_blacodes_YjmC1\nMPEPTIDE',
+          moleculeType: 'protein',
+        },
+        {
+          accession: 'XP_202.1',
+          title: 'Actinopteri_Ophidiiformes_Genypterus_blacodes_YjmC2',
+          fasta:
+            '>Actinopteri_Ophidiiformes_Genypterus_blacodes_YjmC2\nMPEPTIDK',
+          moleculeType: 'protein',
+        },
+        {
+          accession: 'XP_101.1',
+          title: 'Actinopteri_Ophidiiformes_Genypterus_blacodes_YjmC3',
+          fasta:
+            '>Actinopteri_Ophidiiformes_Genypterus_blacodes_YjmC3\nMPEPTIDE',
+          moleculeType: 'protein',
+        },
+      ],
+    });
   });
 
   it('exports genomic CDS features as BED12 with taxonomy and gene metadata', async () => {

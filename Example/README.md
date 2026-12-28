@@ -4,7 +4,7 @@
 команды запуска и конфигурацию TypeScript.
 
 - [BedtoWord](BedtoWord/README.md) — экспорт строк CDS в DOCX.
-- [FastaToWord](FastaToWord/README.md) — экспорт геномных FASTA-записей в DOCX.
+- [FastaToWord](FastaToWord/README.md) — экспорт белковых FASTA-записей в DOCX и их выравнивание с построением дерева.
 
 Запускайте команды из папки соответствующего примера. Оба примера используют
 пакет API из родительского workspace `api`.

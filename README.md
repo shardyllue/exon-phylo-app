@@ -28,6 +28,7 @@ if (matches.ok) {
   if (geneId) {
     const info = await exon.getGeneInfo(geneId);
     const genomicFasta = await exon.getGeneFasta(geneId);
+    const proteinFasta = await exon.getGeneProteinFasta(geneId);
     const transcripts = await exon.getGeneTranscripts(geneId);
     // transcripts.data contains a record per linked RefSeq RNA UID. Coding
     // records expose mRNA and CDS; non-coding/missing-CDS records omit `cds`.
@@ -43,17 +44,41 @@ feature coordinates in the mature transcript record. A transcript without a
 CDS keeps its sequence and omits `cds`; retrieval failures for only some
 transcripts are returned as successful partial data with warnings.
 
+`getGeneProteinFasta` accepts one Gene ID or an array of IDs and follows the
+NCBI Gene-to-Protein links. It returns one protein FASTA record per input Gene
+ID, using the first linked protein in NCBI's response order. Repeated Gene IDs
+in the input array remain separate results. Records include their RefSeq
+accession and NCBI title and are marked with molecule type `protein`. Pass
+`true` as the optional `subscribe` argument to replace headers with taxonomic
+class, order, scientific name, gene name, and the input gene number. For gene
+name `YjmC`, array positions 1 and 2 produce headers ending in `..._YjmC1` and
+`..._YjmC2`:
+
+```ts
+const proteins = await exon.getGeneProteinFasta(
+  ['142991958', '142991959'],
+  true,
+);
+if (proteins.ok) {
+  for (const protein of proteins.data) {
+    console.log(protein.fasta);
+    // >Actinopteri_Ophidiiformes_Genypterus_blacodes_YjmC1
+    // MQFWRRLFQISKQQSRLSL...
+  }
+}
+```
+
 `getGeneFasta` accepts one Gene ID or an array of IDs. Pass `true` as the
-optional `subscribe` argument to replace each FASTA header with the same
-taxonomic class, order, scientific name, gene label, and number format used by
-the readable BED export. Array results keep input order and receive numbers
-starting at 1; without `subscribe`, NCBI's original FASTA header is preserved:
+optional `subscribe` argument to replace each FASTA header with the taxonomic
+class, order, scientific name, gene name, and input gene number. Array results
+keep input order and receive numbers starting at 1; without `subscribe`, NCBI's
+original FASTA header is preserved:
 
 ```ts
 const fasta = await exon.getGeneFasta(['142991958', '142991958'], true);
 if (fasta.ok) {
-  console.log(fasta.data[0].fasta); // >Actinopteri_Ophidiiformes_..._YjmC1\n...
-  console.log(fasta.data[1].fasta); // >Actinopteri_Ophidiiformes_..._YjmC2\n...
+  console.log(fasta.data[0].fasta); // >Actinopteri_Ophidiiformes_Genypterus_blacodes_YjmC1\n...
+  console.log(fasta.data[1].fasta); // >Actinopteri_Ophidiiformes_Genypterus_blacodes_YjmC2\n...
 }
 ```
 

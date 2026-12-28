@@ -30,7 +30,7 @@ import {
   geneSummarySchema,
   linkSchema,
 } from './types/schemas.js';
-import { parseFasta } from './internal/fasta.js';
+import { parseFasta, parseProteinFasta } from './internal/fasta.js';
 import { parseGenBankRecord } from './internal/genbank-record.js';
 import { parseGenomicFeatures } from './internal/genomic-features.js';
 import { parseGeneXmlLocation } from './internal/gene-location.js';
@@ -449,6 +449,175 @@ export class NcbiGeneDatabase extends GeneDatabase {
         sequence.fasta = `>${label}\n${sequence.sequence}`;
       }
       return success(sequence, {
+        provider: 'ncbi',
+        requestId,
+        ...(warnings.length > 0 ? { warnings } : {}),
+      });
+    } catch (error) {
+      return this.toFailure(error, requestId);
+    }
+  }
+
+  getGeneProteinFasta(
+    geneId: string,
+    subscribe?: boolean,
+    geneName?: string,
+  ): Promise<ApiResult<SequenceRecord[]>>;
+  getGeneProteinFasta(
+    geneIds: string[],
+    subscribe?: boolean,
+    geneName?: string,
+  ): Promise<ApiResult<SequenceRecord[]>>;
+  async getGeneProteinFasta(
+    geneId: string | string[],
+    subscribe = false,
+    geneName?: string,
+  ): Promise<ApiResult<SequenceRecord[]>> {
+    if (Array.isArray(geneId)) {
+      await this.fetchGeneSummaries(geneId.filter((id) => id.trim())).catch(
+        () => undefined,
+      );
+      const results = await mapWithConcurrency(
+        geneId,
+        EXPORT_CONCURRENCY,
+        (id, index) =>
+          this.fetchGeneProteinFasta(id, subscribe, index + 1, geneName),
+      );
+      const failed = results.find((result) => !result.ok);
+      if (failed && !failed.ok) return failed;
+      const successful = results.filter((result) => result.ok);
+      const sequences = successful.flatMap((result) => result.data);
+      const warnings = successful.flatMap(
+        (result) => result.metadata.warnings ?? [],
+      );
+      return success(sequences, {
+        provider: 'ncbi',
+        requestId: successful[0]?.metadata.requestId ?? this.nextRequestId(),
+        ...(warnings.length > 0 ? { warnings } : {}),
+      });
+    }
+    return this.fetchGeneProteinFasta(geneId, subscribe, 1, geneName);
+  }
+
+  private async fetchGeneProteinFasta(
+    geneId: string,
+    subscribe: boolean,
+    geneNumber: number,
+    geneName?: string,
+  ): Promise<ApiResult<SequenceRecord[]>> {
+    const requestId = this.nextRequestId();
+    if (!geneId.trim()) {
+      return failure(
+        'INVALID_INPUT',
+        'geneId must be a non-empty identifier.',
+        'ncbi',
+        requestId,
+      );
+    }
+    try {
+      const summaries = await this.fetchGeneSummaries([geneId]);
+      const gene = summaries.get(geneId);
+      if (!gene) {
+        return failure(
+          'NOT_FOUND',
+          `No NCBI Gene record was found for '${geneId}'.`,
+          'ncbi',
+          requestId,
+        );
+      }
+      const payload = await this.getJson('elink.fcgi', {
+        dbfrom: 'gene',
+        db: 'protein',
+        id: geneId,
+        linkname: 'gene_protein',
+        retmode: 'json',
+      });
+      const parsedLinks = linkSchema.safeParse(payload);
+      if (!parsedLinks.success)
+        throw this.invalidPayload('ELink protein', parsedLinks.error);
+      const proteinIds = [
+        ...new Set(
+          parsedLinks.data.linksets.flatMap(
+            (set) =>
+              set.linksetdbs
+                ?.filter(
+                  (link) => !link.linkname || link.linkname === 'gene_protein',
+                )
+                .flatMap((link) => link.links) ?? [],
+          ),
+        ),
+      ];
+      if (proteinIds.length === 0) {
+        return success([], {
+          provider: 'ncbi',
+          requestId,
+          warnings: ['NCBI returned no linked protein records for this gene.'],
+        });
+      }
+
+      const proteinId = proteinIds[0]!;
+      let sequence: SequenceRecord;
+      try {
+        const raw = await this.getText('efetch.fcgi', {
+          db: 'protein',
+          id: proteinId,
+          rettype: 'fasta',
+          retmode: 'text',
+        });
+        const fasta = parseProteinFasta(
+          raw,
+          `protein FASTA ${proteinId}`,
+          (source, cause) => this.invalidPayload(source, cause),
+        );
+        sequence = {
+          ...fasta,
+          moleculeType: 'protein',
+          length: fasta.sequence.length,
+        };
+      } catch (error) {
+        return this.toFailure(error, requestId);
+      }
+      const sequences = [sequence];
+      const warnings: string[] = [];
+      if (subscribe) {
+        let taxonomy: { taxonomicClass?: string; taxonomicOrder?: string } = {};
+        if (gene.organism?.taxid !== undefined) {
+          try {
+            taxonomy = await this.getTaxonomy(gene.organism.taxid);
+          } catch (error) {
+            const taxonomyFailure = this.toFailure(error, requestId);
+            if (!taxonomyFailure.ok) {
+              warnings.push(
+                `NCBI taxonomy lookup failed (${taxonomyFailure.error.code}): ${taxonomyFailure.error.message}`,
+              );
+            }
+          }
+        } else {
+          warnings.push(
+            'Gene record has no organism TaxID; class and order are unavailable.',
+          );
+        }
+        if (!taxonomy.taxonomicClass)
+          warnings.push('NCBI taxonomy has no class rank.');
+        if (!taxonomy.taxonomicOrder)
+          warnings.push('NCBI taxonomy has no order rank.');
+        const geneLabel = buildTaxonomicGeneLabel({
+          taxonomicClass: taxonomy.taxonomicClass,
+          taxonomicOrder: taxonomy.taxonomicOrder,
+          organism: gene.organism?.scientificname,
+          geneName,
+          geneDescription: gene.description,
+          geneSymbol: gene.name,
+          geneId: gene.uid ?? geneId,
+          geneNumber,
+        });
+        sequences[0] = {
+          ...sequence,
+          title: geneLabel,
+          fasta: `>${geneLabel}\n${sequence.sequence}`,
+        };
+      }
+      return success(sequences, {
         provider: 'ncbi',
         requestId,
         ...(warnings.length > 0 ? { warnings } : {}),

@@ -1,4 +1,4 @@
-export type { AlignmentResult } from './alignment.js';
+export type { AlignmentFormat, AlignmentResult } from './alignment.js';
 export type { ApiResult, ErrorCode, ResultMetadata } from './api-result.js';
 export type { BedRecord, GeneCdsBed } from './cds-bed.js';
 export type { GeneInfo, GeneLocation } from './gene-info.js';
